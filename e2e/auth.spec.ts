@@ -4,6 +4,10 @@ import AxeBuilder from "@axe-core/playwright";
 test("role select screen has no serious accessibility violations", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("How will you be using RideMate?")).toBeVisible();
+  // Wait out the splash overlay's cross-fade — it's still in the DOM, mid-animation,
+  // for a moment after the role-select screen appears underneath it. Checking
+  // contrast mid-transition isn't the steady-state accessibility this test means to cover.
+  await page.getByTestId("splash-screen").waitFor({ state: "detached" });
 
   const results = await new AxeBuilder({ page }).exclude(".leaflet-container").analyze();
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
@@ -41,6 +45,7 @@ test("signup shows a vehicle-details step for drivers before requesting a code",
 
   await page.getByLabel("Full name").fill("Playwright Driver");
   await page.getByLabel("University email").fill(`playwright-driver-${Date.now()}@northsouth.edu`);
+  await page.getByLabel("Phone number").fill("01712345678");
   await page.getByLabel("Password").fill("testpass123");
   await page.getByRole("button", { name: "Continue" }).click();
 
@@ -56,6 +61,7 @@ test("signup rejects a non-university email domain", async ({ page }) => {
 
   await page.getByLabel("Full name").fill("Playwright Gmail User");
   await page.getByLabel("University email").fill(`playwright-gmail-${Date.now()}@gmail.com`);
+  await page.getByLabel("Phone number").fill("01712345678");
   await page.getByLabel("Password").fill("testpass123");
   await page.getByRole("button", { name: "Sign up" }).click();
 

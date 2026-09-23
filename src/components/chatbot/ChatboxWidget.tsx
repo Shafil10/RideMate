@@ -62,8 +62,9 @@ export default function ChatboxWidget() {
     }
   }
 
+  // z-35: above the tab bar (30) but below sheets/modals (40+), so it never covers a primary button.
   return (
-    <div className="fixed right-5 z-[1000]" style={{ bottom: "max(calc(env(safe-area-inset-bottom) + 84px), 96px)" }}>
+    <div className="fixed right-5 z-[35]" style={{ bottom: "max(calc(env(safe-area-inset-bottom) + 84px), 96px)" }}>
       <AnimatePresence>
         {open && (
           <motion.div

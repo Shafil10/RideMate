@@ -1,12 +1,12 @@
 import clsx from "clsx";
 
 const PALETTE = [
-  "bg-primary text-white",
-  "bg-driver text-white",
-  "bg-amber-500 text-white",
-  "bg-rose-500 text-white",
-  "bg-violet-500 text-white",
-  "bg-teal-500 text-white",
+  "bg-primary-dark text-white",
+  "bg-driver-dark text-white",
+  "bg-amber-700 text-white",
+  "bg-rose-600 text-white",
+  "bg-violet-600 text-white",
+  "bg-teal-700 text-white",
 ];
 
 function colorFor(name: string) {

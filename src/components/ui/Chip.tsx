@@ -15,7 +15,7 @@ const toneClasses: Record<Tone, string> = {
   driver: "bg-driver-light text-driver-dark",
   accent: "bg-accent-light text-amber-800",
   danger: "bg-danger-light text-danger",
-  neutral: "bg-slate-100 text-text-muted",
+  neutral: "bg-slate-100 text-slate-600",
 };
 
 export default function Chip({ children, tone = "neutral", icon, size = "sm" }: ChipProps) {

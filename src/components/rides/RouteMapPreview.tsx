@@ -25,10 +25,13 @@ function FitToPoints({ points }: { points: [number, number][] }) {
   const key = points.map((p) => p.join(",")).join("|");
   useEffect(() => {
     if (points.length === 0) return;
+    // animate:false — an animated zoom leaves a 250ms timer that fires after the map
+    // is removed (this preview unmounts when the screen changes), throwing
+    // "Cannot read properties of undefined (reading '_leaflet_pos')".
     if (points.length === 1) {
-      map.setView(points[0], 15);
+      map.setView(points[0], 15, { animate: false });
     } else {
-      map.fitBounds(L.latLngBounds(points), { padding: [36, 36] });
+      map.fitBounds(L.latLngBounds(points), { padding: [36, 36], animate: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

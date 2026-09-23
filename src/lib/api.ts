@@ -17,6 +17,8 @@ const API_BASE = Capacitor.isNativePlatform()
   ? import.meta.env.VITE_API_BASE_URL || `http://${import.meta.env.VITE_API_HOST || "localhost"}:4000/api`
   : import.meta.env.VITE_API_BASE_URL || "/api";
 
+export type RideStatus = "scheduled" | "in-progress" | "completed" | "cancelled";
+
 export interface Ride {
   id: string;
   type: "shared-taxi" | "student-driver";
@@ -39,6 +41,8 @@ export interface Ride {
   driverRating: { average: number; count: number; ridesCompleted: number; label: string | null } | null;
   driverVehicle: { make: string | null; model: string | null; color: string | null; plate: string | null; seats: number | null } | null;
   createdAt: string;
+  status: RideStatus;
+  startedAt: string | null;
   myBooking: {
     id: string;
     pickupPoint: string;
@@ -76,20 +80,33 @@ export interface NewRideInput {
   farePerSeat: number;
 }
 
+// Dispatched when the server rejects a session that was actually sent (expired or
+// revoked) — AuthContext listens and signs the user out, instead of every screen
+// showing its own confusing "Invalid or expired session" error.
+export const UNAUTHORIZED_EVENT = "ridemate:unauthorized";
+
 async function request<T>(path: string, options?: RequestInit, token?: string | null): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    ...options,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...options,
+    });
+  } catch {
+    // fetch only rejects when the request never got an answer (offline, DNS, server down).
+    throw new Error("Can't reach RideMate. Check your internet connection and try again.");
+  }
 
   if (!res.ok) {
+    if (res.status === 401 && token) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error ?? `Request failed with status ${res.status}`);
   }
 
+  if (res.status === 204) return undefined as T;
   return res.json();
 }
 
@@ -437,9 +454,23 @@ export interface ChatMessage {
   senderId: string;
   isMine: boolean;
   createdAt: string;
+  // Set once the recipient has opened the thread — drives the "Seen" receipt.
+  readAt: string | null;
 }
 
-export function fetchMessages(rideId: string, otherUserId: string, token: string): Promise<{ messages: ChatMessage[] }> {
+export interface ChatPeer {
+  id: string;
+  name: string;
+  phoneNumber: string | null;
+}
+
+export interface ChatThread {
+  other: ChatPeer;
+  ride: { origin: string; destination: string; departureTime: string };
+  messages: ChatMessage[];
+}
+
+export function fetchThread(rideId: string, otherUserId: string, token: string): Promise<ChatThread> {
   return request(`/messages/${rideId}/${otherUserId}`, undefined, token);
 }
 
@@ -450,6 +481,64 @@ export function sendMessage(
   token: string,
 ): Promise<{ message: ChatMessage }> {
   return request(`/messages/${rideId}/${otherUserId}`, { method: "POST", body: JSON.stringify({ body }) }, token);
+}
+
+export interface Conversation {
+  rideId: string;
+  otherUser: ChatPeer;
+  ride: { origin: string; destination: string; departureTime: string };
+  lastMessage: { body: string; createdAt: string; isMine: boolean } | null;
+  unreadCount: number;
+}
+
+export function fetchConversations(token: string): Promise<{ conversations: Conversation[]; unreadTotal: number }> {
+  return request("/messages/conversations", undefined, token);
+}
+
+export type CallStatus = "ringing" | "active" | "declined" | "cancelled" | "missed" | "ended";
+
+export interface IncomingCall {
+  id: string;
+  rideId: string;
+  callerId: string;
+  callerName: string;
+  offer: string;
+}
+
+export function fetchIceServers(token: string): Promise<{ iceServers: RTCIceServer[] }> {
+  return request("/calls/ice", undefined, token);
+}
+
+export function startCallRequest(
+  rideId: string,
+  calleeId: string,
+  offer: string,
+  token: string,
+): Promise<{ call: { id: string; status: CallStatus } }> {
+  return request("/calls", { method: "POST", body: JSON.stringify({ rideId, calleeId, offer }) }, token);
+}
+
+export function fetchIncomingCall(token: string): Promise<{ call: IncomingCall | null }> {
+  return request("/calls/incoming", undefined, token);
+}
+
+export function fetchCall(
+  id: string,
+  token: string,
+): Promise<{ call: { id: string; status: CallStatus; answer: string | null } }> {
+  return request(`/calls/${id}`, undefined, token);
+}
+
+export function answerCallRequest(id: string, answer: string, token: string): Promise<{ call: { id: string; status: CallStatus } }> {
+  return request(`/calls/${id}/answer`, { method: "POST", body: JSON.stringify({ answer }) }, token);
+}
+
+export function declineCallRequest(id: string, token: string): Promise<{ call: { id: string; status: CallStatus } }> {
+  return request(`/calls/${id}/decline`, { method: "POST" }, token);
+}
+
+export function endCallRequest(id: string, token: string): Promise<{ call: { id: string; status: CallStatus } }> {
+  return request(`/calls/${id}/end`, { method: "POST" }, token);
 }
 
 export interface Stat {
@@ -472,4 +561,178 @@ export interface Testimonial {
 
 export function fetchTestimonials(): Promise<{ testimonials: Testimonial[] }> {
   return request("/content/testimonials");
+}
+
+// ---- Live trips ------------------------------------------------------------
+
+export interface TripStop {
+  bookingId: string;
+  riderId: string;
+  riderName: string;
+  riderPhone: string | null;
+  pickupPoint: string;
+  pickupLat: number | null;
+  pickupLng: number | null;
+  dropoffPoint: string | null;
+  dropoffLat: number | null;
+  dropoffLng: number | null;
+}
+
+export interface TripTrack {
+  ride: {
+    id: string;
+    status: RideStatus;
+    origin: string;
+    originLat: number | null;
+    originLng: number | null;
+    destination: string;
+    destLat: number | null;
+    destLng: number | null;
+    departureTime: string;
+    startedAt: string | null;
+    endedAt: string | null;
+  };
+  driver: {
+    id: string;
+    name: string;
+    phoneNumber: string | null;
+    vehicle: { make: string | null; model: string | null; color: string | null; plate: string | null };
+  };
+  location: { lat: number; lng: number; heading: number | null; speedKmh: number | null; updatedAt: string } | null;
+  stops: TripStop[];
+}
+
+export function fetchTrip(rideId: string, token: string): Promise<TripTrack> {
+  return request(`/trips/${rideId}/track`, undefined, token);
+}
+
+export function startTrip(rideId: string, token: string): Promise<{ status: RideStatus }> {
+  return request(`/trips/${rideId}/start`, { method: "POST" }, token);
+}
+
+export function endTrip(rideId: string, token: string): Promise<{ status: RideStatus }> {
+  return request(`/trips/${rideId}/end`, { method: "POST" }, token);
+}
+
+export function cancelRideAsDriver(rideId: string, token: string): Promise<{ status: RideStatus }> {
+  return request(`/trips/${rideId}/cancel`, { method: "POST" }, token);
+}
+
+export function postDriverLocation(
+  rideId: string,
+  position: { lat: number; lng: number; heading?: number | null; speedKmh?: number | null },
+  token: string,
+): Promise<void> {
+  return request(`/trips/${rideId}/location`, { method: "POST", body: JSON.stringify(position) }, token);
+}
+
+// ---- Fare offers -----------------------------------------------------------
+
+export type OfferStatus = "pending" | "countered" | "accepted" | "declined" | "withdrawn";
+
+export interface FareOffer {
+  id: string;
+  rideId: string;
+  status: OfferStatus;
+  amount: number;
+  counterAmount: number | null;
+  listedFare: number;
+  pickupPoint: string;
+  dropoffPoint: string | null;
+  createdAt: string;
+  updatedAt: string;
+  rider: { id: string; name: string; university: string };
+  ride: { origin: string; destination: string; departureTime: string; driverId: string; driverName: string; farePerSeat: number };
+}
+
+export interface NewOfferInput {
+  rideId: string;
+  amount: number;
+  pickupPoint: string;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  dropoffPoint?: string | null;
+  dropoffLat?: number | null;
+  dropoffLng?: number | null;
+}
+
+export function createOffer(input: NewOfferInput, token: string): Promise<{ offer: FareOffer }> {
+  return request("/offers", { method: "POST", body: JSON.stringify(input) }, token);
+}
+
+export function fetchMyOffers(token: string): Promise<{ offers: FareOffer[] }> {
+  return request("/offers/mine", undefined, token);
+}
+
+export function fetchIncomingOffers(token: string): Promise<{ offers: FareOffer[] }> {
+  return request("/offers/incoming", undefined, token);
+}
+
+export function acceptOffer(id: string, token: string): Promise<{ offer: FareOffer; fare: number }> {
+  return request(`/offers/${id}/accept`, { method: "POST" }, token);
+}
+
+export function declineOffer(id: string, token: string): Promise<{ offer: FareOffer }> {
+  return request(`/offers/${id}/decline`, { method: "POST" }, token);
+}
+
+export function counterOffer(id: string, amount: number, token: string): Promise<{ offer: FareOffer }> {
+  return request(`/offers/${id}/counter`, { method: "POST", body: JSON.stringify({ amount }) }, token);
+}
+
+export function withdrawOffer(id: string, token: string): Promise<{ offer: FareOffer }> {
+  return request(`/offers/${id}/withdraw`, { method: "POST" }, token);
+}
+
+// ---- Push ------------------------------------------------------------------
+
+export function registerPushToken(deviceToken: string, token: string): Promise<void> {
+  return request("/push/register", { method: "POST", body: JSON.stringify({ token: deviceToken }) }, token);
+}
+
+export function unregisterPushToken(deviceToken: string, token: string): Promise<void> {
+  return request("/push/unregister", { method: "POST", body: JSON.stringify({ token: deviceToken }) }, token);
+}
+
+// ---- Payments (RideMate's own service fee — never the ride fare) ----------
+
+export type PaymentMethod = "bkash_sandbox" | "manual_bkash" | "manual_nagad";
+export type PaymentStatus = "pending" | "paid" | "failed" | "cancelled";
+
+export interface Payment {
+  id: string;
+  amount: number;
+  method: PaymentMethod;
+  status: PaymentStatus;
+  reference: string | null;
+  trxId: string | null;
+  createdAt: string;
+  paidAt: string | null;
+}
+
+export interface PaymentConfig {
+  serviceFeeBdt: number;
+  sandbox: boolean;
+  bkashCollectionNumber: string | null;
+  nagadCollectionNumber: string | null;
+}
+
+export function fetchPaymentConfig(token: string): Promise<PaymentConfig> {
+  return request("/payments/config", undefined, token);
+}
+
+export function fetchBookingPayment(bookingId: string, token: string): Promise<{ payment: Payment | null; amount: number }> {
+  return request(`/payments/booking/${bookingId}`, undefined, token);
+}
+
+export function startBkashPayment(bookingId: string, token: string): Promise<{ bkashURL: string; sandbox: boolean }> {
+  return request(`/payments/${bookingId}/bkash`, { method: "POST" }, token);
+}
+
+export function submitManualPayment(
+  bookingId: string,
+  input: { method: "manual_bkash" | "manual_nagad"; reference: string },
+  token: string,
+): Promise<{ payment: Payment }> {
+  return request(`/payments/${bookingId}/manual`, { method: "POST", body: JSON.stringify(input) }, token);
 }

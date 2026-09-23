@@ -2,6 +2,8 @@ import { Router } from "express";
 import { prisma } from "../prisma.js";
 import { requireAuth, optionalAuth } from "../middleware/auth.js";
 import { haversineKm, matchToRoute, estimateFairFare } from "../lib/geo.js";
+import { BookingError, DRIVER_SELECT, createBooking } from "../lib/booking.js";
+import { notify } from "../lib/push.js";
 
 const router = Router();
 
@@ -70,6 +72,8 @@ function serializeRide(
     seatsTaken: number;
     farePerSeat: number;
     createdAt: Date;
+    status: string;
+    startedAt: Date | null;
     driverId: string;
     driver: {
       name: string;
@@ -126,6 +130,8 @@ function serializeRide(
           }
         : null,
     createdAt: ride.createdAt.toISOString(),
+    status: ride.status,
+    startedAt: ride.startedAt ? ride.startedAt.toISOString() : null,
     myBooking: myBooking ?? null,
     isFavorited,
   };
@@ -133,6 +139,7 @@ function serializeRide(
 
 router.get("/", optionalAuth, async (req, res) => {
   const rides = await prisma.ride.findMany({
+    where: { status: { not: "cancelled" } },
     include: {
       driver: { select: { name: true, phoneNumber: true, vehicleMake: true, vehicleModel: true, vehicleColor: true, vehiclePlate: true, vehicleSeats: true } },
       bookings: {
@@ -237,7 +244,7 @@ router.get("/recommended", requireAuth, async (req, res) => {
   }
 
   const candidates = await prisma.ride.findMany({
-    where: { driverId: { not: userId }, departureTime: { gte: new Date() } },
+    where: { driverId: { not: userId }, departureTime: { gte: new Date() }, status: "scheduled" },
     include: {
       driver: { select: { name: true, phoneNumber: true, vehicleMake: true, vehicleModel: true, vehicleColor: true, vehiclePlate: true, vehicleSeats: true } },
       bookings: {
@@ -303,6 +310,7 @@ router.get("/nearby", requireAuth, async (req, res) => {
     where: {
       departureTime: { gte: new Date() },
       driverId: { not: userId },
+      status: "scheduled",
       ...(university ? { university } : {}),
     },
     include: {
@@ -344,12 +352,30 @@ router.get("/nearby", requireAuth, async (req, res) => {
   });
 });
 
+const MAX_SEATS = 8;
+const MAX_FARE = 10_000;
+
 router.post("/", requireAuth, async (req, res) => {
   const { type, origin, originLat, originLng, destination, destLat, destLng, university, departureTime, seatsTotal, farePerSeat } =
     req.body ?? {};
 
   if (!origin || !destination || !university || !departureTime) {
     return res.status(400).json({ error: "Missing required ride fields." });
+  }
+
+  const departure = new Date(departureTime);
+  if (Number.isNaN(departure.getTime())) {
+    return res.status(400).json({ error: "That departure time isn't a valid date." });
+  }
+
+  const seats = Number(seatsTotal);
+  if (!Number.isInteger(seats) || seats < 1 || seats > MAX_SEATS) {
+    return res.status(400).json({ error: `Seats must be a whole number from 1 to ${MAX_SEATS}.` });
+  }
+
+  const fare = Number(farePerSeat);
+  if (!Number.isFinite(fare) || fare < 0 || fare > MAX_FARE) {
+    return res.status(400).json({ error: `Fare must be between 0 and ${MAX_FARE} BDT.` });
   }
 
   const ride = await prisma.ride.create({
@@ -362,12 +388,12 @@ router.post("/", requireAuth, async (req, res) => {
       destLat: typeof destLat === "number" ? destLat : null,
       destLng: typeof destLng === "number" ? destLng : null,
       university,
-      departureTime: new Date(departureTime),
-      seatsTotal: Number(seatsTotal) || 1,
-      farePerSeat: Number(farePerSeat) || 0,
+      departureTime: departure,
+      seatsTotal: seats,
+      farePerSeat: Math.round(fare),
       driverId: req.user!.sub,
     },
-    include: { driver: { select: { name: true, phoneNumber: true, vehicleMake: true, vehicleModel: true, vehicleColor: true, vehiclePlate: true, vehicleSeats: true } } },
+    include: { driver: { select: DRIVER_SELECT } },
   });
 
   res.status(201).json({ ride: serializeRide(ride) });
@@ -410,82 +436,66 @@ router.post("/:id/join", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "A pickup point on the ride's route is required." });
   }
 
-  const ride = await prisma.ride.findUnique({ where: { id: req.params.id }, include: { driver: { select: { name: true, phoneNumber: true, vehicleMake: true, vehicleModel: true, vehicleColor: true, vehiclePlate: true, vehicleSeats: true } } } });
-
-  if (!ride) {
-    return res.status(404).json({ error: "Ride not found." });
-  }
-
-  if (ride.driverId === req.user!.sub) {
-    return res.status(400).json({ error: "You can't join a ride you're driving." });
-  }
-
-  if (ride.seatsTaken >= ride.seatsTotal) {
-    return res.status(409).json({ error: "This ride is already full." });
-  }
-
-  const existing = await prisma.booking.findFirst({
-    where: { rideId: ride.id, riderId: req.user!.sub, status: "confirmed" },
-  });
-
-  if (existing) {
-    return res.status(409).json({ error: "You already have a booking on this ride." });
-  }
-
   const pickupLatNum = typeof pickupLat === "number" ? pickupLat : null;
   const pickupLngNum = typeof pickupLng === "number" ? pickupLng : null;
   const dropoffLatNum = typeof dropoffLat === "number" ? dropoffLat : null;
   const dropoffLngNum = typeof dropoffLng === "number" ? dropoffLng : null;
-  const hasDropoff = dropoffPoint && String(dropoffPoint).trim();
+  const hasDropoff = !!(dropoffPoint && String(dropoffPoint).trim());
 
-  const fare = computeSegmentFare(
-    ride,
-    { lat: pickupLatNum, lng: pickupLngNum },
-    hasDropoff ? { lat: dropoffLatNum, lng: dropoffLngNum } : null,
-  );
+  try {
+    const { booking, ride } = await createBooking({
+      rideId: req.params.id,
+      riderId: req.user!.sub,
+      pickupPoint: String(pickupPoint).trim(),
+      pickupLat: pickupLatNum,
+      pickupLng: pickupLngNum,
+      dropoffPoint: hasDropoff ? String(dropoffPoint).trim() : null,
+      dropoffLat: hasDropoff ? dropoffLatNum : null,
+      dropoffLng: hasDropoff ? dropoffLngNum : null,
+      fare: (r) =>
+        computeSegmentFare(
+          r,
+          { lat: pickupLatNum, lng: pickupLngNum },
+          hasDropoff ? { lat: dropoffLatNum, lng: dropoffLngNum } : null,
+        ),
+    });
 
-  const [booking, updated] = await prisma.$transaction([
-    prisma.booking.create({
-      data: {
-        rideId: ride.id,
-        riderId: req.user!.sub,
-        pickupPoint: String(pickupPoint).trim(),
-        pickupLat: pickupLatNum,
-        pickupLng: pickupLngNum,
-        dropoffPoint: hasDropoff ? String(dropoffPoint).trim() : null,
-        dropoffLat: hasDropoff ? dropoffLatNum : null,
-        dropoffLng: hasDropoff ? dropoffLngNum : null,
-        fare,
-      },
-    }),
-    prisma.ride.update({
-      where: { id: ride.id },
-      data: { seatsTaken: { increment: 1 } },
-      include: { driver: { select: { name: true, phoneNumber: true, vehicleMake: true, vehicleModel: true, vehicleColor: true, vehiclePlate: true, vehicleSeats: true } } },
-    }),
-  ]);
+    notify(ride.driverId, {
+      title: "New passenger",
+      body: `${req.user!.name} booked a seat on ${ride.origin} to ${ride.destination}.`,
+      data: { type: "booking", rideId: ride.id },
+    });
 
-  res.json({
-    ride: serializeRide(updated, {
-      id: booking.id,
-      pickupPoint: booking.pickupPoint,
-      pickupLat: booking.pickupLat,
-      pickupLng: booking.pickupLng,
-      dropoffPoint: booking.dropoffPoint,
-      dropoffLat: booking.dropoffLat,
-      dropoffLng: booking.dropoffLng,
-      fare: booking.fare ?? ride.farePerSeat,
-    }),
-  });
+    res.json({
+      ride: serializeRide(ride, {
+        id: booking.id,
+        pickupPoint: booking.pickupPoint,
+        pickupLat: booking.pickupLat,
+        pickupLng: booking.pickupLng,
+        dropoffPoint: booking.dropoffPoint,
+        dropoffLat: booking.dropoffLat,
+        dropoffLng: booking.dropoffLng,
+        fare: booking.fare ?? ride.farePerSeat,
+      }),
+    });
+  } catch (err) {
+    if (err instanceof BookingError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
 });
 
 router.post("/:id/cancel", requireAuth, async (req, res) => {
   const booking = await prisma.booking.findFirst({
     where: { rideId: req.params.id, riderId: req.user!.sub, status: "confirmed" },
+    include: { ride: { select: { status: true, driverId: true, origin: true, destination: true } } },
   });
 
   if (!booking) {
     return res.status(404).json({ error: "You don't have an active booking on this ride." });
+  }
+
+  if (booking.ride.status === "in-progress" || booking.ride.status === "completed") {
+    return res.status(409).json({ error: "This trip has already started, so the booking can't be cancelled." });
   }
 
   const [, updated] = await prisma.$transaction([
@@ -496,9 +506,15 @@ router.post("/:id/cancel", requireAuth, async (req, res) => {
     prisma.ride.update({
       where: { id: req.params.id },
       data: { seatsTaken: { decrement: 1 } },
-      include: { driver: { select: { name: true, phoneNumber: true, vehicleMake: true, vehicleModel: true, vehicleColor: true, vehiclePlate: true, vehicleSeats: true } } },
+      include: { driver: { select: DRIVER_SELECT } },
     }),
   ]);
+
+  notify(booking.ride.driverId, {
+    title: "Passenger cancelled",
+    body: `${req.user!.name} cancelled their seat on ${booking.ride.origin} to ${booking.ride.destination}.`,
+    data: { type: "booking", rideId: req.params.id },
+  });
 
   res.json({ ride: serializeRide(updated, null), cancellationFee: CANCELLATION_FEE });
 });
@@ -646,8 +662,11 @@ router.get("/history", requireAuth, async (req, res) => {
 
   const rides = await prisma.ride.findMany({
     where: {
-      departureTime: { lt: new Date() },
-      OR: [{ driverId: userId }, { bookings: { some: { riderId: userId, status: "confirmed" } } }],
+      status: { not: "cancelled" },
+      AND: [
+        { OR: [{ departureTime: { lt: new Date() } }, { status: "completed" }] },
+        { OR: [{ driverId: userId }, { bookings: { some: { riderId: userId, status: "confirmed" } } }] },
+      ],
     },
     include: {
       driver: { select: { id: true, name: true } },
@@ -714,7 +733,7 @@ router.post("/:id/ratings", requireAuth, async (req, res) => {
     return res.status(404).json({ error: "Ride not found." });
   }
 
-  if (ride.departureTime > new Date()) {
+  if (ride.status !== "completed" && ride.departureTime > new Date()) {
     return res.status(400).json({ error: "You can only rate a ride after it has departed." });
   }
 

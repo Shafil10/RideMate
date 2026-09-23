@@ -1,13 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Users } from "lucide-react";
 import { fetchRideHistory, fetchRides, fetchMyOfferedRides, type RideHistoryEntry, type Ride, type DriverRide } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
-import { Card, CardSkeleton, Chip, EmptyState } from "../components/ui";
+import { CardSkeleton, EmptyState } from "../components/ui";
 import RatingPrompt from "../components/rides/RatingPrompt";
 import RideCard from "../components/rides/RideCard";
-import FareBreakdown from "../components/rides/FareBreakdown";
+import DriverRideCard from "../components/rides/DriverRideCard";
+import { rideStage } from "../lib/trips";
 import PassengersSheet from "../components/rides/PassengersSheet";
-import ChatSheet from "../components/rides/ChatSheet";
 import EmptyActivityIllustration from "../components/illustrations/EmptyActivityIllustration";
 
 export default function ActivityPage() {
@@ -19,7 +18,6 @@ export default function ActivityPage() {
   const [driverRides, setDriverRides] = useState<DriverRide[]>([]);
   const [loading, setLoading] = useState(true);
   const [passengersRide, setPassengersRide] = useState<DriverRide | null>(null);
-  const [chatWith, setChatWith] = useState<{ rideId: string; otherUserId: string; otherUserName: string } | null>(null);
 
   function load() {
     if (!token) return;
@@ -48,13 +46,17 @@ export default function ActivityPage() {
 
   if (!token) return null;
 
-  const now = Date.now();
-  const upcomingPassengerRides = passengerRides.filter((r) => r.myBooking && new Date(r.departureTime).getTime() > now);
-  const completedPassengerRides = passengerRides
-    .filter((r) => r.myBooking && new Date(r.departureTime).getTime() <= now)
-    .sort((a, b) => new Date(b.departureTime).getTime() - new Date(a.departureTime).getTime());
-  const upcomingDriverRides = driverRides.filter((r) => new Date(r.departureTime).getTime() > now);
-  const completedDriverRides = driverRides.filter((r) => new Date(r.departureTime).getTime() <= now);
+  const isOpen = (r: Pick<Ride, "status" | "departureTime">) => {
+    const stage = rideStage(r);
+    return stage === "upcoming" || stage === "live";
+  };
+  const byDepartureDesc = (a: Pick<Ride, "departureTime">, b: Pick<Ride, "departureTime">) =>
+    new Date(b.departureTime).getTime() - new Date(a.departureTime).getTime();
+
+  const upcomingPassengerRides = passengerRides.filter((r) => r.myBooking && isOpen(r));
+  const completedPassengerRides = passengerRides.filter((r) => r.myBooking && !isOpen(r)).sort(byDepartureDesc);
+  const upcomingDriverRides = driverRides.filter(isOpen);
+  const completedDriverRides = driverRides.filter((r) => !isOpen(r)).sort(byDepartureDesc);
 
   const isEmpty = isDriverMode
     ? upcomingDriverRides.length === 0 && completedDriverRides.length === 0
@@ -87,12 +89,12 @@ export default function ActivityPage() {
         <>
           <ActivitySection title="Upcoming rides" emptyText="No upcoming rides.">
             {upcomingDriverRides.map((ride) => (
-              <DriverActivityCard key={ride.id} ride={ride} onOpenPassengers={() => setPassengersRide(ride)} />
+              <DriverRideCard key={ride.id} ride={ride} onOpenPassengers={() => setPassengersRide(ride)} />
             ))}
           </ActivitySection>
           <ActivitySection title="Completed rides" emptyText="No completed rides yet.">
             {completedDriverRides.map((ride) => (
-              <DriverActivityCard key={ride.id} ride={ride} onOpenPassengers={() => setPassengersRide(ride)} />
+              <DriverRideCard key={ride.id} ride={ride} onOpenPassengers={() => setPassengersRide(ride)} />
             ))}
           </ActivitySection>
         </>
@@ -100,20 +102,12 @@ export default function ActivityPage() {
         <>
           <ActivitySection title="Upcoming rides" emptyText="No upcoming rides.">
             {upcomingPassengerRides.map((ride) => (
-              <RideCard
-                key={ride.id}
-                ride={ride}
-                onMessage={() => setChatWith({ rideId: ride.id, otherUserId: ride.driverId, otherUserName: ride.driverName })}
-              />
+              <RideCard key={ride.id} ride={ride} />
             ))}
           </ActivitySection>
           <ActivitySection title="Completed rides" emptyText="No completed rides yet.">
             {completedPassengerRides.map((ride) => (
-              <RideCard
-                key={ride.id}
-                ride={ride}
-                onMessage={() => setChatWith({ rideId: ride.id, otherUserId: ride.driverId, otherUserName: ride.driverName })}
-              />
+              <RideCard key={ride.id} ride={ride} />
             ))}
           </ActivitySection>
         </>
@@ -122,23 +116,9 @@ export default function ActivityPage() {
       <PassengersSheet
         open={!!passengersRide}
         onClose={() => setPassengersRide(null)}
+        rideId={passengersRide?.id ?? ""}
         bookings={passengersRide?.bookings ?? []}
-        onMessage={(booking) => {
-          if (!passengersRide) return;
-          setChatWith({ rideId: passengersRide.id, otherUserId: booking.riderId, otherUserName: booking.riderName });
-          setPassengersRide(null);
-        }}
       />
-
-      {chatWith && (
-        <ChatSheet
-          open={!!chatWith}
-          onClose={() => setChatWith(null)}
-          rideId={chatWith.rideId}
-          otherUserId={chatWith.otherUserId}
-          otherUserName={chatWith.otherUserName}
-        />
-      )}
     </div>
   );
 }
@@ -153,42 +133,5 @@ function ActivitySection({ title, emptyText, children }: { title: string; emptyT
         <p className="text-sm text-text-muted">{emptyText}</p>
       )}
     </div>
-  );
-}
-
-function DriverActivityCard({ ride, onOpenPassengers }: { ride: DriverRide; onOpenPassengers: () => void }) {
-  const isPast = new Date(ride.departureTime).getTime() <= Date.now();
-  return (
-    <Card className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <Chip tone={ride.type === "shared-taxi" ? "accent" : "driver"}>
-          {ride.type === "shared-taxi" ? "Shared taxi" : "Student driver"}
-        </Chip>
-        {isPast && <Chip tone="neutral">Completed</Chip>}
-      </div>
-
-      <div className="flex items-center gap-1.5 font-display font-bold text-text text-[15px]">
-        <span className="truncate">{ride.origin}</span>
-        <ArrowRight size={14} className="text-text-muted shrink-0" />
-        <span className="truncate">{ride.destination}</span>
-      </div>
-
-      <div className="flex items-center gap-1.5">
-        <Chip tone="neutral">
-          {new Date(ride.departureTime).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
-        </Chip>
-        <button type="button" onClick={onOpenPassengers} disabled={ride.bookings.length === 0} className="disabled:cursor-default">
-          <Chip tone={ride.bookings.length > 0 ? "primary" : "neutral"} icon={<Users size={11} />}>
-            {ride.seatsTaken}/{ride.seatsTotal} seats{ride.bookings.length > 0 ? " · view" : ""}
-          </Chip>
-        </button>
-      </div>
-
-      {ride.bookings.length > 0 ? (
-        <FareBreakdown bookings={ride.bookings} />
-      ) : (
-        <p className="text-xs text-text-muted border-t border-border/60 pt-3">No passengers booked.</p>
-      )}
-    </Card>
   );
 }

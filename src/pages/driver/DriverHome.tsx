@@ -15,6 +15,7 @@ import { Button, Card, CardSkeleton, Chip, EmptyState, Input, useToast } from ".
 import AddressAutocomplete from "../../components/rides/AddressAutocomplete";
 import PickupMapPicker, { type LatLng } from "../../components/rides/PickupMapPicker";
 import RequestCard from "../../components/rides/RequestCard";
+import DriverOffers from "../../components/offers/DriverOffers";
 import NoRequestsIllustration from "../../components/illustrations/NoRequestsIllustration";
 
 const emptyForm = {
@@ -64,7 +65,7 @@ export default function DriverHome() {
     fetchMyOfferedRides(token)
       .then((data) =>
         setUpcomingRides(
-          data.rides.filter((r) => new Date(r.departureTime) > new Date() && r.seatsTaken < r.seatsTotal),
+          data.rides.filter((r) => r.status === "scheduled" && new Date(r.departureTime) > new Date() && r.seatsTaken < r.seatsTotal),
         ),
       )
       .catch(() => setUpcomingRides([]));
@@ -154,6 +155,8 @@ export default function DriverHome() {
         <p className="text-text-muted text-sm mt-1">Offer a ride, or fulfill a nearby request.</p>
       </div>
 
+      <DriverOffers onBooked={loadUpcomingRides} />
+
       <Card className="flex flex-col gap-4">
         <h2 className="font-display text-lg font-bold text-text">Offer a ride</h2>
         {user?.vehicleMake && (
@@ -176,7 +179,7 @@ export default function DriverHome() {
           <div className="flex flex-col gap-2">
             <div className="flex items-end gap-2">
               <AddressAutocomplete
-                placeholder="Origin — start typing an address"
+                placeholder="Origin address"
                 value={form.origin}
                 onChange={(text) => setForm({ ...form, origin: text })}
                 onSelectLocation={(loc) => {
@@ -196,7 +199,7 @@ export default function DriverHome() {
           <div className="flex flex-col gap-2">
             <div className="flex items-end gap-2">
               <AddressAutocomplete
-                placeholder="Destination — start typing an address"
+                placeholder="Destination address"
                 value={form.destination}
                 onChange={(text) => setForm({ ...form, destination: text })}
                 onSelectLocation={(loc) => {

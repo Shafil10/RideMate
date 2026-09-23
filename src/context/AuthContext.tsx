@@ -9,6 +9,7 @@ import {
   updateDefaultRole,
   updateProfile as updateProfileRequest,
   deleteAccount as deleteAccountRequest,
+  UNAUTHORIZED_EVENT,
   type AuthUser,
   type UserRole,
   type VehicleInput,
@@ -62,6 +63,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     setHydrated(true);
+  }, []);
+
+  // The server said our session is no good (expired after 7 days, or the account is
+  // gone): sign out so the user lands on the login screen, not a wall of errors.
+  useEffect(() => {
+    const onUnauthorized = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      setUser(null);
+      setToken(null);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
 
   async function login(email: string, password: string) {

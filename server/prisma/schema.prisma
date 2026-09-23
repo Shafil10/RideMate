@@ -39,6 +39,10 @@ model User {
   requestBookings  RideRequestParticipant[]
   messagesSent     Message[]                @relation("MessagesSent")
   messagesReceived Message[]                @relation("MessagesReceived")
+  callsMade        Call[]                   @relation("CallsMade")
+  callsReceived    Call[]                   @relation("CallsReceived")
+  deviceTokens     DeviceToken[]
+  fareOffers       FareOffer[]
 }
 
 // Holds a signup until its OTP is verified — kept separate from User so an
@@ -95,15 +99,83 @@ model Ride {
   seatsTaken    Int      @default(0)
   farePerSeat   Int
   createdAt     DateTime @default(now())
+  // "scheduled" | "in-progress" | "completed" | "cancelled". Driven by the driver
+  // (start / end / cancel a trip) — a ride whose departure time has merely passed
+  // is still "scheduled" until they say otherwise, since real trips run late.
+  status        String   @default("scheduled")
+  startedAt     DateTime?
+  endedAt       DateTime?
 
   driver   User   @relation(fields: [driverId], references: [id], onDelete: Cascade)
   driverId String
 
+  location         RideLocation?
+  offers           FareOffer[]
   bookings         Booking[]
   favorites        Favorite[]
   ratings          Rating[]
   messages         Message[]
+  calls            Call[]
   fulfilledRequest RideRequest?
+}
+
+// The driver's last reported position while a trip is in progress — one row per
+// ride, overwritten on every update (we only ever show "where are they now", never
+// a trail), and deleted when the trip ends.
+model RideLocation {
+  rideId    String   @id
+  lat       Float
+  lng       Float
+  heading   Float?
+  speedKmh  Float?
+  updatedAt DateTime @updatedAt
+
+  ride Ride @relation(fields: [rideId], references: [id], onDelete: Cascade)
+}
+
+// A rider's own price for a seat, inDrive-style. The driver can accept it, decline
+// it, or counter; accepting (either side) turns it into a normal confirmed Booking
+// at the agreed fare via the same seat-safe path as a regular join.
+model FareOffer {
+  id            String   @id @default(cuid())
+  // What the rider proposes to pay, in BDT, for their segment.
+  amount        Int
+  pickupPoint   String
+  pickupLat     Float?
+  pickupLng     Float?
+  dropoffPoint  String?
+  dropoffLat    Float?
+  dropoffLng    Float?
+  // "pending" (awaiting the driver) | "countered" (awaiting the rider)
+  // | "accepted" | "declined" | "withdrawn"
+  status        String   @default("pending")
+  counterAmount Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  ride   Ride   @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  rideId String
+
+  rider   User   @relation(fields: [riderId], references: [id], onDelete: Cascade)
+  riderId String
+
+  @@index([rideId, status])
+  @@index([riderId, status])
+}
+
+// One row per app install that has push enabled. A user can have several
+// (phone + tablet); tokens the push service reports as dead are deleted on send.
+model DeviceToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  platform  String   @default("android")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+
+  @@index([userId])
 }
 
 model Booking {
@@ -127,6 +199,45 @@ model Booking {
 
   rider   User   @relation(fields: [riderId], references: [id], onDelete: Cascade)
   riderId String
+
+  payment Payment?
+}
+
+// RideMate's own revenue: a small platform service fee the rider pays *in addition*
+// to the ride fare (see lib/revenue.ts for the reasoning). The fare itself stays
+// exactly as it always was — cash, peer-to-peer, untouched by this model — so this
+// only ever tracks money owed *to RideMate*, never to the driver.
+//
+// One row per booking (re-attempts after a failed/cancelled try overwrite it rather
+// than piling up rows — there's nothing worth auditing in a failed sandbox attempt).
+model Payment {
+  id     String @id @default(cuid())
+  amount Int // BDT, the service fee — never the ride fare
+
+  // "bkash_sandbox" (live API flow, sandbox money) | "manual_bkash" | "manual_nagad"
+  // (rider self-reports a P2P transfer they made outside the app)
+  method String
+
+  // "pending" (bkash_sandbox: bKash checkout opened, not yet executed; manual: rider
+  // submitted a reference, awaiting reconciliation — this app has no merchant/admin
+  // role able to verify a manual transfer automatically) | "paid" | "failed" | "cancelled"
+  status String @default("pending")
+
+  // bKash Tokenized Checkout sandbox identifiers.
+  bkashPaymentId String?
+  bkashTrxId     String?
+
+  // Manual transfer: what the rider typed in as proof (a bKash/Nagad transaction ID).
+  reference String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  paidAt    DateTime?
+
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  bookingId String  @unique
+
+  @@index([status])
 }
 
 model Favorite {
@@ -211,9 +322,12 @@ model Rating {
 // question; a ride with three passengers has three separate threads, one per
 // rider, each only visible to that rider and the driver.
 model Message {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   body        String
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
+  // Set when the recipient opens the thread — drives the inbox unread badge
+  // and the sender's "Seen" receipt.
+  readAt      DateTime?
 
   ride   Ride   @relation(fields: [rideId], references: [id], onDelete: Cascade)
   rideId String
@@ -225,6 +339,35 @@ model Message {
   recipientId String
 
   @@index([rideId, senderId, recipientId])
+  @@index([recipientId, readAt])
+}
+
+// A free in-app voice call between a driver and one of their matched riders
+// (WebRTC, audio only). The server is only the signalling channel: it stores
+// the caller's SDP offer and the callee's SDP answer so the two browsers can
+// find each other; the audio itself flows peer-to-peer and never touches this
+// server. Same "matched on this ride" rule as Message.
+model Call {
+  id         String    @id @default(cuid())
+  // "ringing" | "active" | "declined" | "cancelled" | "missed" | "ended"
+  status     String    @default("ringing")
+  offer      String
+  answer     String?
+  createdAt  DateTime  @default(now())
+  answeredAt DateTime?
+  endedAt    DateTime?
+
+  ride   Ride   @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  rideId String
+
+  caller   User   @relation("CallsMade", fields: [callerId], references: [id], onDelete: Cascade)
+  callerId String
+
+  callee   User   @relation("CallsReceived", fields: [calleeId], references: [id], onDelete: Cascade)
+  calleeId String
+
+  @@index([calleeId, status])
+  @@index([callerId, status])
 }
 
 model ChatMessage {
