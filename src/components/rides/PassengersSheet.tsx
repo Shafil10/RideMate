@@ -1,15 +1,20 @@
+import { useNavigate } from "react-router-dom";
 import { Mail, MessageCircle, Phone } from "lucide-react";
 import { Avatar, BottomSheet, Button, Chip } from "../ui";
 import type { RideBooking } from "../../lib/api";
+import { useCall } from "../../context/CallContext";
 
 interface PassengersSheetProps {
   open: boolean;
   onClose: () => void;
+  rideId: string;
   bookings: RideBooking[];
-  onMessage: (booking: RideBooking) => void;
 }
 
-export default function PassengersSheet({ open, onClose, bookings, onMessage }: PassengersSheetProps) {
+export default function PassengersSheet({ open, onClose, rideId, bookings }: PassengersSheetProps) {
+  const navigate = useNavigate();
+  const { openCallOptions } = useCall();
+
   return (
     <BottomSheet open={open} onClose={onClose} title={`${bookings.length} passenger${bookings.length === 1 ? "" : "s"}`}>
       <div className="flex flex-col gap-3">
@@ -23,16 +28,9 @@ export default function PassengersSheet({ open, onClose, bookings, onMessage }: 
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5 text-xs text-text-muted">
-              <div className="flex items-center gap-2">
-                <Mail size={13} className="shrink-0" />
-                <span className="truncate">{b.riderEmail}</span>
-              </div>
-              {b.riderPhone && (
-                <a href={`tel:${b.riderPhone}`} className="flex items-center gap-2 text-primary-dark underline underline-offset-2 w-fit">
-                  <Phone size={13} className="shrink-0" /> {b.riderPhone}
-                </a>
-              )}
+            <div className="flex items-center gap-2 text-xs text-text-muted">
+              <Mail size={13} className="shrink-0" />
+              <span className="truncate">{b.riderEmail}</span>
             </div>
 
             <div className="flex items-center justify-between gap-3 pt-1 border-t border-border/60">
@@ -43,9 +41,26 @@ export default function PassengersSheet({ open, onClose, bookings, onMessage }: 
               <span className="text-sm font-bold text-text shrink-0">৳{b.fare}</span>
             </div>
 
-            <Button variant="outline" size="sm" icon={<MessageCircle size={14} />} onClick={() => onMessage(b)}>
-              Message {b.riderName.split(" ")[0]}
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                icon={<MessageCircle size={14} />}
+                className="flex-1"
+                onClick={() => navigate(`/messages/${rideId}/${b.riderId}`)}
+              >
+                Message
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                icon={<Phone size={14} />}
+                className="flex-1"
+                onClick={() => openCallOptions({ rideId, userId: b.riderId, name: b.riderName, phone: b.riderPhone })}
+              >
+                Call
+              </Button>
+            </div>
           </div>
         ))}
       </div>

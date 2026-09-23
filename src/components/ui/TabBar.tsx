@@ -8,6 +8,8 @@ export interface TabDef {
   to: string;
   label: string;
   icon: ReactNode;
+  // Unread/attention count shown as a small pip on the icon (hidden at 0).
+  badge?: number;
 }
 
 interface TabBarProps {
@@ -45,7 +47,17 @@ export default function TabBar({ tabs, accent = "primary" }: TabBarProps) {
                     transition={{ type: "spring", stiffness: 400, damping: 30 }}
                   />
                 )}
-                <motion.div animate={{ scale: isActive ? 1.1 : 1 }}>{tab.icon}</motion.div>
+                <motion.div animate={{ scale: isActive ? 1.1 : 1 }} className="relative">
+                  {tab.icon}
+                  {!!tab.badge && tab.badge > 0 && (
+                    <span
+                      aria-label={`${tab.badge} unread`}
+                      className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-danger text-white text-[10px] font-bold leading-none flex items-center justify-center"
+                    >
+                      {tab.badge > 9 ? "9+" : tab.badge}
+                    </span>
+                  )}
+                </motion.div>
                 {tab.label}
               </>
             )}

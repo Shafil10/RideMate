@@ -3,6 +3,7 @@ import { ArrowLeft, Navigation, MapPin, Search } from "lucide-react";
 import { Geolocation } from "@capacitor/geolocation";
 import {
   cancelBooking,
+  createOffer,
   fetchFrequentPlaces,
   fetchJoinablePoolRequests,
   fetchNearbyRides,
@@ -22,15 +23,19 @@ import {
   type RideRequest,
 } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
-import { Button, BottomSheet, CardSkeleton, EmptyState, Input, useToast } from "../../components/ui";
+import { Button, BottomSheet, CardSkeleton, EmptyState, useToast } from "../../components/ui";
 import RideCard from "../../components/rides/RideCard";
 import RequestCard from "../../components/rides/RequestCard";
 import RequestRideForm from "../../components/rides/RequestRideForm";
 import AddressAutocomplete from "../../components/rides/AddressAutocomplete";
 import RouteMapPreview from "../../components/rides/RouteMapPreview";
-import ChatSheet from "../../components/rides/ChatSheet";
+import WhenPicker from "../../components/rides/WhenPicker";
+import AmountStepper from "../../components/offers/AmountStepper";
+import MyOffers from "../../components/offers/MyOffers";
+import PaymentSheet from "../../components/payments/PaymentSheet";
 import PickupDropoffPicker, { emptyPoint, type PointValue } from "../../components/rides/PickupDropoffPicker";
 import NoRidesIllustration from "../../components/illustrations/NoRidesIllustration";
+import { roundedFromNow } from "../../lib/time";
 
 function formatHour(hour: number): string {
   const period = hour >= 12 ? "PM" : "AM";
@@ -38,12 +43,7 @@ function formatHour(hour: number): string {
   return `${h12} ${period}`;
 }
 
-function nextRoundedTime(): string {
-  const d = new Date(Date.now() + 15 * 60 * 1000);
-  d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+const nextRoundedTime = () => roundedFromNow(15);
 
 type Step = "search" | "results" | "pool";
 
@@ -74,8 +74,14 @@ export default function PassengerHome() {
   const [pickup, setPickup] = useState<PointValue>(emptyPoint);
   const [dropoff, setDropoff] = useState<PointValue>(emptyPoint);
   const [busyRideId, setBusyRideId] = useState<string | null>(null);
+  // Fare-offer mode inside the join sheet ("Offer your own fare").
+  const [offerMode, setOfferMode] = useState(false);
+  const [offerAmount, setOfferAmount] = useState(0);
+  const [offersVersion, setOffersVersion] = useState(0);
+  // Booking to prompt for the RideMate service fee right after it's made — set from
+  // whatever just got booked (a direct join, a pool join, or an accepted offer).
+  const [payingBookingId, setPayingBookingId] = useState<string | null>(null);
   const [favBusyId, setFavBusyId] = useState<string | null>(null);
-  const [chatWith, setChatWith] = useState<{ rideId: string; driverId: string; driverName: string } | null>(null);
 
   const [joiningPool, setJoiningPool] = useState<RideRequest | null>(null);
   const [poolPickup, setPoolPickup] = useState<PointValue>(emptyPoint);
@@ -88,7 +94,7 @@ export default function PassengerHome() {
       return;
     }
     fetchRides(token)
-      .then((data) => setMyUpcoming(data.rides.filter((r) => r.myBooking)))
+      .then((data) => setMyUpcoming(data.rides.filter((r) => r.myBooking && (r.status === "scheduled" || r.status === "in-progress"))))
       .catch(() => setMyUpcoming([]));
   }
 
@@ -229,7 +235,42 @@ export default function PassengerHome() {
   function openJoin(ride: Ride) {
     setPickup(emptyPoint);
     setDropoff(emptyPoint);
+    setOfferMode(false);
+    setOfferAmount(ride.farePerSeat);
     setJoiningRide(ride);
+  }
+
+  async function handleSendOffer() {
+    if (!token || !joiningRide || !pickup.label.trim()) {
+      showToast("Enter a pickup point on the ride's route.", "error");
+      return;
+    }
+    setBusyRideId(joiningRide.id);
+    try {
+      await createOffer(
+        {
+          rideId: joiningRide.id,
+          amount: offerAmount,
+          pickupPoint: pickup.label.trim(),
+          pickupLat: pickup.location?.lat ?? null,
+          pickupLng: pickup.location?.lng ?? null,
+          dropoffPoint: dropoff.label.trim() || null,
+          dropoffLat: dropoff.location?.lat ?? null,
+          dropoffLng: dropoff.location?.lng ?? null,
+        },
+        token,
+      );
+      const driverFirstName = joiningRide.driverName.split(" ")[0];
+      setJoiningRide(null);
+      setOffersVersion((v) => v + 1);
+      // Back to the home screen, where the offer's status is listed at the top.
+      setStep("search");
+      showToast(`Offer of ৳${offerAmount} sent to ${driverFirstName}. We'll notify you when they reply.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Couldn't send your offer.", "error");
+    } finally {
+      setBusyRideId(null);
+    }
   }
 
   async function handleConfirmJoin() {
@@ -239,7 +280,7 @@ export default function PassengerHome() {
     }
     setBusyRideId(joiningRide.id);
     try {
-      await joinRide(
+      const { ride: updated } = await joinRide(
         joiningRide.id,
         {
           pickupPoint: pickup.label.trim(),
@@ -253,6 +294,7 @@ export default function PassengerHome() {
       );
       setJoiningRide(null);
       showToast("Seat reserved. See you at the pickup point!");
+      if (updated.myBooking) setPayingBookingId(updated.myBooking.id);
       runSearch(origin, destination, desiredTime);
       loadUpcoming();
     } catch (err) {
@@ -363,12 +405,13 @@ export default function PassengerHome() {
                   key={ride.id}
                   ride={ride}
                   onCancel={() => handleCancelBooking(ride.id)}
-                  onMessage={() => setChatWith({ rideId: ride.id, driverId: ride.driverId, driverName: ride.driverName })}
                   busy={busyRideId === ride.id}
                 />
               ))}
             </div>
           )}
+
+          <MyOffers refreshKey={offersVersion} onBooked={loadUpcoming} />
 
           <form onSubmit={handleSearchSubmit} className="flex flex-col gap-3 bg-card rounded-3xl border border-border/60 px-4 py-4">
             <div className="flex items-center gap-2.5">
@@ -404,13 +447,7 @@ export default function PassengerHome() {
 
             <RouteMapPreview origin={origin.location} destination={destination.location} />
 
-            <Input
-              label="When"
-              type="datetime-local"
-              value={desiredTime}
-              onChange={(e) => setDesiredTime(e.target.value)}
-              required
-            />
+            <WhenPicker value={desiredTime} onChange={setDesiredTime} />
             <Button type="submit" fullWidth icon={<Search size={18} />} disabled={!canSearch} loading={searching}>
               Find rides
             </Button>
@@ -461,7 +498,6 @@ export default function PassengerHome() {
                     <RideCard
                       ride={ride}
                       onJoin={() => openJoin(ride)}
-                      onMessage={ride.myBooking ? () => setChatWith({ rideId: ride.id, driverId: ride.driverId, driverName: ride.driverName }) : undefined}
                       busy={busyRideId === ride.id}
                       requireLogin={!user}
                     />
@@ -503,7 +539,6 @@ export default function PassengerHome() {
                       onJoin={() => openJoin(ride)}
                       onCancel={() => handleCancelBooking(ride.id)}
                       onToggleFavorite={() => handleToggleFavorite(ride.id)}
-                      onMessage={ride.myBooking ? () => setChatWith({ rideId: ride.id, driverId: ride.driverId, driverName: ride.driverName }) : undefined}
                       busy={busyRideId === ride.id}
                       favBusy={favBusyId === ride.id}
                       requireLogin={!user}
@@ -579,9 +614,42 @@ export default function PassengerHome() {
             <p className="text-xs text-text-muted">
               Adding a drop-off point lets us calculate a fair fare for just your segment of the route.
             </p>
-            <Button fullWidth onClick={handleConfirmJoin} loading={busyRideId === joiningRide.id}>
-              Confirm seat
-            </Button>
+
+            {offerMode ? (
+              <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-slate-50 p-4">
+                <div className="text-center">
+                  <div className="font-display text-sm font-bold text-text">Name your price</div>
+                  <div className="text-xs text-text-muted mt-0.5">
+                    {joiningRide.driverName.split(" ")[0]} can accept, decline or counter.
+                  </div>
+                </div>
+                <AmountStepper
+                  label="Your fare offer"
+                  value={offerAmount}
+                  onChange={setOfferAmount}
+                  reference={joiningRide.farePerSeat}
+                />
+                <Button fullWidth onClick={handleSendOffer} loading={busyRideId === joiningRide.id}>
+                  Send offer ৳{offerAmount}
+                </Button>
+                <button type="button" onClick={() => setOfferMode(false)} className="text-sm font-semibold text-slate-600 underline underline-offset-2">
+                  Book at ৳{joiningRide.farePerSeat} instead
+                </button>
+              </div>
+            ) : (
+              <>
+                <Button fullWidth onClick={handleConfirmJoin} loading={busyRideId === joiningRide.id}>
+                  Confirm seat · ৳{joiningRide.farePerSeat}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setOfferMode(true)}
+                  className="text-sm font-semibold text-primary-dark underline underline-offset-2"
+                >
+                  Offer your own fare
+                </button>
+              </>
+            )}
           </div>
         )}
       </BottomSheet>
@@ -606,15 +674,11 @@ export default function PassengerHome() {
         )}
       </BottomSheet>
 
-      {chatWith && (
-        <ChatSheet
-          open={!!chatWith}
-          onClose={() => setChatWith(null)}
-          rideId={chatWith.rideId}
-          otherUserId={chatWith.driverId}
-          otherUserName={chatWith.driverName}
-        />
-      )}
+      <PaymentSheet
+        open={!!payingBookingId}
+        onClose={() => setPayingBookingId(null)}
+        bookingId={payingBookingId}
+      />
     </div>
   );
 }

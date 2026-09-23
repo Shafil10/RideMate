@@ -22,6 +22,10 @@ export default function AddressAutocomplete({ value, onChange, onSelectLocation,
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipNextSearch = useRef(false);
+  // Whether the user is in this field right now. The text can also change without
+  // them (GPS auto-filling the origin, a saved commute being applied) — those
+  // must not fire a search or pop the dropdown open over the field below.
+  const focusedRef = useRef(false);
 
   useEffect(() => {
     if (skipNextSearch.current) {
@@ -29,7 +33,7 @@ export default function AddressAutocomplete({ value, onChange, onSelectLocation,
       return;
     }
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (value.trim().length < 3) {
+    if (!focusedRef.current || value.trim().length < 3) {
       setResults([]);
       setOpen(false);
       setError(null);
@@ -85,10 +89,14 @@ export default function AddressAutocomplete({ value, onChange, onSelectLocation,
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onFocus={() => {
+          focusedRef.current = true;
           setFocused(true);
           if (results.length > 0) setOpen(true);
         }}
-        onBlur={() => setTimeout(() => setFocused(false), 150)}
+        onBlur={() => {
+          focusedRef.current = false;
+          setTimeout(() => setFocused(false), 150);
+        }}
         style={style}
         required={required}
         autoComplete="off"

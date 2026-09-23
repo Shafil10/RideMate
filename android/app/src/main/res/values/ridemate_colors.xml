@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand green (the primary CSS token in global.css); tints the push-notification icon. -->
+    <color name="ridemate_green">#16A34A</color>
+</resources>

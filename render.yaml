@@ -23,3 +23,39 @@ services:
         sync: false
       - key: GMAIL_REFRESH_TOKEN
         sync: false
+      # Optional TURN relay for free in-app calls. Without these, calls use STUN
+      # only, which connects most — but not all — mobile networks.
+      # TURN_URLS is comma-separated, e.g. "turn:relay.example.com:80,turns:relay.example.com:443"
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      # Optional Firebase Cloud Messaging service-account JSON (one line) for push
+      # notifications. Left unset, push is a silent no-op — nothing else breaks.
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      # bKash Tokenized Checkout for RideMate's own service fee. Left unset, these
+      # default to bKash's published sandbox test credentials (free, fake money) —
+      # only set them once you have a real bKash merchant account.
+      - key: BKASH_BASE_URL
+        sync: false
+      - key: BKASH_USERNAME
+        sync: false
+      - key: BKASH_PASSWORD
+        sync: false
+      - key: BKASH_APP_KEY
+        sync: false
+      - key: BKASH_APP_SECRET
+        sync: false
+      # Personal bKash/Nagad numbers for the manual "Send Money" payment fallback.
+      - key: BKASH_COLLECTION_NUMBER
+        sync: false
+      - key: NAGAD_COLLECTION_NUMBER
+        sync: false
+      # RENDER_EXTERNAL_URL is set automatically by Render — PUBLIC_API_BASE_URL only
+      # needs a value on another host, or a local tunnel for testing the bKash
+      # redirect-back locally.
+      - key: PUBLIC_API_BASE_URL
+        sync: false

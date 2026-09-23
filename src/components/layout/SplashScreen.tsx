@@ -16,11 +16,16 @@ export default function SplashScreen({ onDone }: SplashScreenProps) {
 
   return (
     <motion.div
+      // Purely decorative — no controls of its own — so it must never intercept a
+      // tap meant for the real screen underneath. Without this, a tap that lands
+      // during the ~0.4s cross-fade (this overlay is still in the DOM, just
+      // fading) gets swallowed instead of reaching the role-select button below.
+      style={{ pointerEvents: "none" }}
+      data-testid="splash-screen"
       className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-primary-dark overflow-hidden"
       initial={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.4 }}
-      onAnimationComplete={() => {}}
     >
       {/* Soft decorative blobs for a lively, non-flat feel */}
       <motion.div

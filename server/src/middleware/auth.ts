@@ -1,6 +1,13 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 
+// A hard-coded fallback secret is fine for local dev and tests, but on a real
+// deployment it would let anyone who reads this file mint valid sessions — so there
+// the server refuses to start without a real one.
+const isDeployed = process.env.NODE_ENV === "production" || !!process.env.RENDER;
+if (!process.env.JWT_SECRET && isDeployed) {
+  throw new Error("JWT_SECRET must be set in production.");
+}
 const JWT_SECRET = process.env.JWT_SECRET ?? "ridemate-dev-secret-change-in-production";
 
 export interface AuthPayload {

@@ -58,14 +58,17 @@
     --font-sans: 'Inter', sans-serif;
 }
 
-*{
+/* No `* { margin:0; padding:0 }` reset here on purpose: Tailwind's Preflight
+   already does it, in a CSS layer. An unlayered copy of it beats every layered
+   Tailwind utility, which silently zeroed out every p-*, px-*, m-* class in the app. */
 
-margin:0;
-
-padding:0;
-
-box-sizing:border-box;
-
+/* Leaflet's panes use z-indexes up to 1000. Without their own stacking context they
+   compete with the rest of the app's layers — which used to force the helpline bubble
+   up to z-index 1000 so maps couldn't cover it (and let it float over bottom sheets).
+   Containing every map keeps them below the tab bar, sheets and the bubble. */
+.leaflet-container{
+z-index:0;
+isolation:isolate;
 }
 
 html{
