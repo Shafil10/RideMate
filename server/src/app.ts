@@ -17,6 +17,7 @@ import tripsRouter from "./routes/trips.js";
 import offersRouter from "./routes/offers.js";
 import pushRouter from "./routes/push.js";
 import paymentsRouter from "./routes/payments.js";
+import aiRouter from "./routes/ai.js";
 
 const app = express();
 
@@ -39,6 +40,7 @@ app.use("/api/trips", tripsRouter);
 app.use("/api/offers", offersRouter);
 app.use("/api/push", pushRouter);
 app.use("/api/payments", paymentsRouter);
+app.use("/api/ai", aiRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found." });

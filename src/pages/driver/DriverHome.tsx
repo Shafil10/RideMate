@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Users } from "lucide-react";
 import {
   createRide,
@@ -11,12 +12,15 @@ import {
 } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
 import { haversineKm, estimateFairFare, isRushHour } from "../../lib/geo";
-import { Button, Card, CardSkeleton, Chip, EmptyState, Input, useToast } from "../../components/ui";
+import { Avatar, Button, Card, CardSkeleton, Chip, EmptyState, Input, useToast } from "../../components/ui";
 import AddressAutocomplete from "../../components/rides/AddressAutocomplete";
 import PickupMapPicker, { type LatLng } from "../../components/rides/PickupMapPicker";
 import RequestCard from "../../components/rides/RequestCard";
 import DriverOffers from "../../components/offers/DriverOffers";
 import NoRequestsIllustration from "../../components/illustrations/NoRequestsIllustration";
+import JourneyMap from "../../components/journey/JourneyMap";
+import JourneyGuidePanel from "../../components/journey/JourneyGuidePanel";
+import { useJourney } from "../../lib/useJourney";
 
 const emptyForm = {
   type: "student-driver" as Ride["type"],
@@ -30,6 +34,8 @@ const emptyForm = {
 export default function DriverHome() {
   const { user, token } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
+  const [selectedLandmark, setSelectedLandmark] = useState<string | null>(null);
 
   const [form, setForm] = useState(emptyForm);
   const [originLocation, setOriginLocation] = useState<LatLng | null>(null);
@@ -53,6 +59,14 @@ export default function DriverHome() {
     const perSeat = form.type === "student-driver" ? Math.round(tripFare / Math.max(1, form.seatsTotal)) : tripFare;
     return { distanceKm, tripFare, fare: perSeat, isRush: departure ? isRushHour(departure) : false };
   }, [originLocation, destLocation, form.type, form.seatsTotal, form.departureTime]);
+
+  // AI route preview for the ride being offered: real roads, landmarks, timing.
+  const journey = useJourney(
+    originLocation ? { ...originLocation, label: form.origin } : null,
+    destLocation ? { ...destLocation, label: form.destination } : null,
+    form.departureTime || undefined,
+    token,
+  );
 
   useEffect(() => {
     if (suggestedFare && !fareManuallySet) {
@@ -149,10 +163,41 @@ export default function DriverHome() {
   }
 
   return (
-    <div className="max-w-lg mx-auto px-5 pt-8 pb-28 flex flex-col gap-7">
-      <div>
-        <h1 className="font-display text-2xl font-extrabold text-text">Hey {user?.name.split(" ")[0]} 👋</h1>
-        <p className="text-text-muted text-sm mt-1">Offer a ride, or fulfill a nearby request.</p>
+    <div className="pb-28">
+      <div className="relative h-[34dvh] min-h-56 bg-slate-200">
+        <JourneyMap
+          origin={originLocation}
+          destination={destLocation}
+          route={journey.route?.coordinates}
+          landmarks={journey.guide?.landmarks}
+          selectedLandmarkId={selectedLandmark}
+          onSelectLandmark={setSelectedLandmark}
+          padTop={56}
+          padBottom={24}
+        />
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 z-[5] flex items-center gap-2 px-4"
+          style={{ paddingTop: "max(env(safe-area-inset-top), 14px)" }}
+        >
+          <button
+            type="button"
+            onClick={() => navigate("/profile")}
+            aria-label="Your profile"
+            className="pointer-events-auto rounded-full bg-white p-0.5 shadow-[0_4px_16px_rgba(15,23,42,0.18)]"
+          >
+            <Avatar name={user?.name ?? "?"} size="md" />
+          </button>
+          <span className="pointer-events-auto rounded-full bg-driver px-3.5 py-2 text-xs font-bold text-white shadow-[0_4px_16px_rgba(15,23,42,0.18)]">
+            Driver mode
+          </span>
+        </div>
+      </div>
+
+      <div className="relative z-[1] -mt-6 rounded-t-[28px] bg-background">
+      <div className="max-w-lg mx-auto px-4 pt-5 flex flex-col gap-6">
+      <div className="px-1">
+        <h1 className="font-display text-[26px] font-extrabold leading-tight text-text">Hi {user?.name.split(" ")[0]}, ready to drive?</h1>
+        <p className="text-text-muted text-sm mt-1">Offer a ride, or pick up students already heading your way.</p>
       </div>
 
       <DriverOffers onBooked={loadUpcomingRides} />
@@ -215,6 +260,19 @@ export default function DriverHome() {
             </div>
             {showDestMap && <PickupMapPicker value={destLocation} onChange={setDestLocation} />}
           </div>
+
+          {originLocation && destLocation && (
+            <JourneyGuidePanel
+              route={journey.route}
+              guide={journey.guide}
+              loadingGuide={journey.loadingGuide}
+              originLabel={form.origin}
+              destinationLabel={form.destination}
+              selectedLandmarkId={selectedLandmark}
+              onSelectLandmark={setSelectedLandmark}
+              defaultExpanded={false}
+            />
+          )}
 
           <Input
             type="datetime-local"
@@ -341,6 +399,8 @@ export default function DriverHome() {
       {!selectedRide && upcomingRides.length === 0 && (
         <Chip tone="driver">Create a ride above to start matching nearby requests</Chip>
       )}
+      </div>
+      </div>
     </div>
   );
 }

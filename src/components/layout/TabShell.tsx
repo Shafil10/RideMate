@@ -49,7 +49,9 @@ export default function TabShell() {
         </motion.main>
       </AnimatePresence>
       <TabBar tabs={isDriverMode ? driverTabs : passengerTabs} accent={isDriverMode ? "driver" : "primary"} />
-      <ChatboxWidget />
+      {/* Home screens are a full-screen map with a bottom sheet — the bubble moves up
+          beside the map so it doesn't sit on the sheet's main button. */}
+      <ChatboxWidget placement={location.pathname === "/passenger" || location.pathname === "/driver" ? "top" : "bottom"} />
     </div>
   );
 }

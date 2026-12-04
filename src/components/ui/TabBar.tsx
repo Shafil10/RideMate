@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { NavLink } from "react-router-dom";
 import { motion } from "framer-motion";
 import clsx from "clsx";
@@ -19,9 +19,27 @@ interface TabBarProps {
 
 export default function TabBar({ tabs, accent = "primary" }: TabBarProps) {
   const accentText = accent === "driver" ? "text-driver" : "text-primary";
+  const navRef = useRef<HTMLElement>(null);
+
+  // Publishes the bar's real height (it varies with the safe-area inset) as
+  // --tabbar-h, so full-screen pages can sit their bottom sheet exactly on top of it.
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const root = document.documentElement;
+    const update = () => root.style.setProperty("--tabbar-h", `${nav.offsetHeight}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(nav);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--tabbar-h");
+    };
+  }, []);
 
   return (
     <nav
+      ref={navRef}
       className="fixed bottom-0 left-0 right-0 z-30 bg-card/95 backdrop-blur border-t border-border/60 pb-[env(safe-area-inset-bottom)]"
       style={{ paddingBottom: "max(env(safe-area-inset-bottom), 8px)" }}
     >

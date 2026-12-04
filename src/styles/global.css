@@ -112,3 +112,57 @@ width:100%;
 display:block;
 
 }
+/* ============ Signed-in app ============ */
+/* The rounded Baloo display face reads as playful on the logged-in screens;
+   ride-hailing apps use one tight sans throughout. Scoped so the landing and
+   login pages keep the brand font. */
+.app-shell{
+--font-display:'Inter',sans-serif;
+}
+.app-shell .font-display{
+letter-spacing:-0.02em;
+}
+
+/* ============ Maps ============ */
+/* Standard OSM tiles are saturated and busy; muting them lets the black route
+   line, pins and labels carry the screen, like ride-hailing maps. */
+.leaflet-tile-pane{
+filter:saturate(.4) brightness(1.1) contrast(.9);
+}
+
+/* ============ Journey map pins ============ */
+.rm-pin-origin,.rm-pin-dest{
+width:22px;height:22px;display:flex;align-items:center;justify-content:center;
+background:#111827;box-shadow:0 2px 8px rgba(15,23,42,.35);
+}
+.rm-pin-origin{border-radius:50%;}
+.rm-pin-dest{border-radius:5px;}
+.rm-pin-origin span{width:8px;height:8px;border-radius:50%;background:#fff;}
+.rm-pin-dest span{width:8px;height:8px;border-radius:2px;background:#fff;}
+
+.rm-pin-you{
+width:22px;height:22px;border-radius:50%;background:#2563eb;border:4px solid #fff;
+box-shadow:0 0 0 6px rgba(37,99,235,.18),0 2px 6px rgba(15,23,42,.3);
+}
+
+.rm-pin-landmark{
+width:100%;height:100%;border-radius:50%;background:#fff;color:#111827;
+border:2.5px solid #16a34a;display:flex;align-items:center;justify-content:center;
+font:800 12px Inter,sans-serif;box-shadow:0 2px 8px rgba(15,23,42,.3);
+transition:transform .2s;
+}
+.rm-pin-landmark.is-selected{background:#16a34a;color:#fff;border-color:#fff;font-size:14px;}
+
+.leaflet-tooltip.rm-landmark-label{
+background:rgba(255,255,255,.96);border:none;border-radius:8px;
+box-shadow:0 2px 8px rgba(15,23,42,.18);color:#111827;
+font:700 11px Inter,sans-serif;padding:3px 7px;white-space:nowrap;
+max-width:160px;overflow:hidden;text-overflow:ellipsis;
+}
+.leaflet-tooltip.rm-landmark-label::before{display:none;}
+.leaflet-control-attribution{font-size:9px;background:rgba(255,255,255,.7)!important;}
+
+/* Pickup/destination rows on the home sheet: the inputs are borderless, so the
+   whole row shows focus instead. */
+.rm-loc-row{transition:background-color .15s, box-shadow .15s;}
+.rm-loc-row:focus-within{background:#fff;box-shadow:inset 0 0 0 2px #111827;}

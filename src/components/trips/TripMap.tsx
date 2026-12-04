@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
-import { MapContainer, TileLayer, Marker, Polyline, useMap } from "react-leaflet";
+import { MapContainer, TileLayer, Marker, Polyline, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { LatLng } from "../rides/PickupMapPicker";
+import type { JourneyLandmark } from "../../lib/api";
+import { TILE_ATTRIBUTION, TILE_URL } from "../../lib/mapTiles";
 
 export interface MapStop {
   lat: number;
@@ -20,6 +22,9 @@ interface TripMapProps {
   // drags the map themselves, so it never fights them.
   framing?: "fit" | "follow";
   driverLabel?: string;
+  // Real road route and AI landmarks from the journey guide, when available.
+  routeLine?: [number, number][] | null;
+  landmarks?: JourneyLandmark[];
 }
 
 const DHAKA_CENTER: [number, number] = [23.8103, 90.4125];
@@ -55,6 +60,15 @@ const destIcon = L.divIcon({
   iconAnchor: [11, 22],
   html: `<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;background:#dc2626;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);transform:rotate(-45deg);"></div>`,
 });
+
+function landmarkIcon(n: number) {
+  return L.divIcon({
+    className: "",
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    html: `<div class="rm-pin-landmark">${n}</div>`,
+  });
+}
 
 function Camera({ points, framing, driver }: { points: [number, number][]; framing: "fit" | "follow"; driver: TripMapProps["driver"] }) {
   const map = useMap();
@@ -94,7 +108,7 @@ function Camera({ points, framing, driver }: { points: [number, number][]; frami
   return null;
 }
 
-export default function TripMap({ driver, stops, origin, destination, framing = "fit", driverLabel = "Driver" }: TripMapProps) {
+export default function TripMap({ driver, stops, origin, destination, framing = "fit", driverLabel = "Driver", routeLine, landmarks = [] }: TripMapProps) {
   const points: [number, number][] = [];
   if (driver) points.push([driver.lat, driver.lng]);
   stops.forEach((s) => points.push([s.lat, s.lng]));
@@ -109,13 +123,25 @@ export default function TripMap({ driver, stops, origin, destination, framing = 
       zoomControl={false}
       attributionControl={false}
     >
-      <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-      {origin && destination && (
+      <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} />
+      {routeLine && routeLine.length > 2 ? (
+        <>
+          <Polyline positions={routeLine} pathOptions={{ color: "#ffffff", weight: 10, opacity: 0.95, lineCap: "round", lineJoin: "round" }} />
+          <Polyline positions={routeLine} pathOptions={{ color: "#111827", weight: 5, opacity: 0.85, lineCap: "round", lineJoin: "round" }} />
+        </>
+      ) : origin && destination && (
         <>
           <Polyline positions={[[origin.lat, origin.lng], [destination.lat, destination.lng]]} pathOptions={{ color: "#0f172a", weight: 7, opacity: 0.55 }} />
           <Polyline positions={[[origin.lat, origin.lng], [destination.lat, destination.lng]]} pathOptions={{ color: "#ffffff", weight: 3.5 }} />
         </>
       )}
+      {landmarks.map((lm, i) => (
+        <Marker key={lm.id} position={[lm.lat, lm.lng]} icon={landmarkIcon(i + 1)} zIndexOffset={300}>
+          <Tooltip permanent direction="top" offset={[0, -12]} className="rm-landmark-label">
+            {lm.name}
+          </Tooltip>
+        </Marker>
+      ))}
       {destination && <Marker position={[destination.lat, destination.lng]} icon={destIcon} />}
       {stops.map((s, i) => (
         <Marker key={`${s.label}-${i}`} position={[s.lat, s.lng]} icon={stopIcon(s.label)} />
