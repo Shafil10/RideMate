@@ -22,7 +22,7 @@ test("a passenger can log in with an existing account and reach their home scree
   await page.getByLabel("Password").fill("demo1234");
   await page.getByRole("button", { name: "Log in" }).click();
 
-  await expect(page.getByText(/Where to, Demo/i)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("heading", { name: /Where to/i })).toBeVisible({ timeout: 10_000 });
   await expect(page).toHaveURL(/\/passenger$/);
 });
 

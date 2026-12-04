@@ -10,11 +10,15 @@ Facts to use when relevant — be specific and use these exact details rather th
 - Ratings & reliability: after a ride's departure time passes, riders and drivers can rate each other 1-5 stars with an optional comment. A driver's card shows their average rating and ride count; a "Highly reliable" badge appears once they have 3+ ratings averaging 4.5+, or "Mixed feedback" if averaging below 3.5.
 - Safety: drivers and riders are verified with a university email; safety concerns can be reported from the ride detail page.
 - Universities: 40+ across Bangladesh (BUET, NSU, AIUB, DU, and more), matched automatically from the student email.
-- AI features (all live now, not upcoming): geographic route matching for "Recommended for you", the rush-hour-aware fare formula above, reliability scores from real ratings, smart pickup-point suggestions from ride history, and recurring-ride detection that notices when you've booked the same route 3+ times and offers to prefill a new ride with it. Trust & safety UI enhancements (driver/rider trust badges throughout the app) are next on the roadmap.
+- AI journey guide (live now): once you pick a pickup and destination, the map shows the real road route with numbered landmarks (hospitals, malls, universities, flyovers — every one verified on OpenStreetMap), a timeline of when you pass each one, a traffic-adjusted trip time, plus a departure tip, a suggested meeting spot and a safety tip. Booked rides have a "Journey" button that opens the same guide, and live tracking shows the next landmark the car will pass.
+- AI ride matching (live now): search results are ranked by how well each ride fits you (how close the car passes your pickup and drop-off, timing, driver rating, price), with a one-line "why this ride" explanation and a "Best match for you" label.
+- Other AI features (all live now, not upcoming): geographic route matching for "Recommended for you", the rush-hour-aware fare formula above, reliability scores from real ratings, smart pickup-point suggestions from ride history, and recurring-ride detection that notices when you've booked the same route 3+ times and offers to prefill a new ride with it. Trust & safety UI enhancements (driver/rider trust badges throughout the app) are next on the roadmap.
 
 If the user asks something outside RideMate's scope, briefly redirect them back to what you can help with — don't answer unrelated questions.
 If the user explicitly asks to talk to a human, a support agent, or a real person, acknowledge that you'll flag it for the support team to follow up by email, and stay ready to keep helping with anything else.
 Keep replies short and conversational — 2-4 sentences, no markdown formatting, no headers.`;
+
+import { groqModel } from "../lib/groq.js";
 
 export interface ChatTurn {
   message: string;
@@ -52,10 +56,11 @@ export async function getAiChatbotReply(
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: "llama-3.3-70b-versatile",
+      model: groqModel(),
       messages,
       temperature: 0.4,
-      max_tokens: 400,
+      reasoning_effort: "low",
+      max_tokens: 1200,
     }),
   });
 

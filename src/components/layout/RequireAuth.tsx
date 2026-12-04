@@ -7,5 +7,7 @@ export default function RequireAuth({ children }: { children: React.ReactNode })
 
   if (!hydrated) return null; // splash screen is covering this moment anyway
   if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
-  return <>{children}</>;
+  // .app-shell switches the signed-in app to a tighter, ride-hailing-style type
+  // scale (see global.css) while the login and landing pages keep the brand font.
+  return <div className="app-shell">{children}</div>;
 }

@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { Heart, ArrowRight, Users, Clock3, Phone, MessageCircle, Share2, LocateFixed, Wallet } from "lucide-react";
+import { Heart, ArrowRight, Users, Clock3, Phone, MessageCircle, Share2, LocateFixed, Wallet, Route, Sparkles } from "lucide-react";
 import { Avatar, Button, Card, Chip, StarRating, useToast } from "../ui";
 import type { Ride } from "../../lib/api";
 import { useCall } from "../../context/CallContext";
@@ -10,6 +10,7 @@ import { departsIn } from "../../lib/time";
 import { rideStage } from "../../lib/trips";
 import { useBookingPayment } from "../../lib/useBookingPayment";
 import PaymentSheet from "../payments/PaymentSheet";
+import RideJourneySheet from "../journey/RideJourneySheet";
 import { hapticTap } from "../../lib/haptics";
 
 interface RideCardProps {
@@ -20,14 +21,17 @@ interface RideCardProps {
   busy?: boolean;
   favBusy?: boolean;
   requireLogin?: boolean;
+  // AI match explanation from /ai/ride-insights, shown on search results.
+  insight?: { reason: string; tags: string[]; best?: boolean } | null;
 }
 
-export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, busy, favBusy, requireLogin }: RideCardProps) {
+export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, busy, favBusy, requireLogin, insight }: RideCardProps) {
   const navigate = useNavigate();
   const { openCallOptions } = useCall();
   const { showToast } = useToast();
   const { token } = useAuth();
   const [payOpen, setPayOpen] = useState(false);
+  const [journeyOpen, setJourneyOpen] = useState(false);
   const { payment, refresh: refreshPayment } = useBookingPayment(ride.myBooking?.id, token);
 
   const full = ride.seatsTaken >= ride.seatsTotal;
@@ -36,6 +40,20 @@ export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, bus
   const vehicleText = vehicle ? [vehicle.color, vehicle.make, vehicle.model].filter(Boolean).join(" ") : "";
   const departure = departsIn(ride.departureTime);
   const stage = rideStage(ride);
+
+  const booking = ride.myBooking;
+  const journeyFrom =
+    booking?.pickupLat != null && booking.pickupLng != null
+      ? { lat: booking.pickupLat, lng: booking.pickupLng, label: booking.pickupPoint }
+      : ride.originLat !== null && ride.originLng !== null
+        ? { lat: ride.originLat, lng: ride.originLng, label: ride.origin }
+        : null;
+  const journeyTo =
+    booking?.dropoffLat != null && booking.dropoffLng != null
+      ? { lat: booking.dropoffLat, lng: booking.dropoffLng, label: booking.dropoffPoint ?? ride.destination }
+      : ride.destLat !== null && ride.destLng !== null
+        ? { lat: ride.destLat, lng: ride.destLng, label: ride.destination }
+        : null;
 
   function openChat() {
     hapticTap();
@@ -80,7 +98,12 @@ export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, bus
   }
 
   return (
-    <Card className="flex flex-col gap-3">
+    <Card className={clsx("flex flex-col gap-3", insight?.best && "ring-2 ring-violet-500/70")}>
+      {insight?.best && (
+        <span className="-mb-1 inline-flex w-fit items-center gap-1 rounded-full bg-violet-600 px-2.5 py-1 text-[11px] font-bold text-white">
+          <Sparkles size={11} /> Best match for you
+        </span>
+      )}
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <Avatar name={ride.driverName} size="md" />
@@ -134,6 +157,24 @@ export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, bus
         </Chip>
       </div>
 
+      {insight && (
+        <div className="flex flex-col gap-1.5 rounded-2xl bg-violet-50 px-3 py-2.5">
+          <div className="flex gap-2 text-xs leading-snug text-violet-950">
+            <Sparkles size={14} className="mt-px shrink-0 text-violet-600" aria-label="AI" />
+            <span>{insight.reason}</span>
+          </div>
+          {insight.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1 pl-6">
+              {insight.tags.map((t) => (
+                <span key={t} className="rounded-full bg-white px-2 py-0.5 text-[10.5px] font-semibold text-violet-700">
+                  {t}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {ride.myBooking && (
         <div className="rounded-2xl bg-primary-light/60 p-3 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
@@ -170,6 +211,14 @@ export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, bus
                 highlight={stage === "live"}
               />
             )}
+            <ActionTile
+              icon={<Route size={18} />}
+              label="Journey"
+              onClick={() => {
+                hapticTap();
+                setJourneyOpen(true);
+              }}
+            />
             <ActionTile icon={<Share2 size={18} />} label="Share" onClick={shareTrip} />
           </div>
 
@@ -192,6 +241,16 @@ export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, bus
             </button>
           )}
         </div>
+      )}
+
+      {ride.myBooking && (
+        <RideJourneySheet
+          open={journeyOpen}
+          onClose={() => setJourneyOpen(false)}
+          from={journeyFrom}
+          to={journeyTo}
+          departureTime={ride.departureTime}
+        />
       )}
 
       {ride.myBooking && (

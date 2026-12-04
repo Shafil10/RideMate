@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, MessageCircle, Phone } from "lucide-react";
+import { ArrowLeft, MessageCircle, Phone, Sparkles } from "lucide-react";
 import { fetchTrip, type TripTrack } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
 import { useCall } from "../../context/CallContext";
-import { haversineKm } from "../../lib/geo";
+import { haversineKm, projectOntoRoute } from "../../lib/geo";
+import { useJourney } from "../../lib/useJourney";
 import { STALE_LOCATION_MS, etaMinutes, formatDistance } from "../../lib/trips";
 import { Avatar, Button } from "../../components/ui";
 import TripMap from "../../components/trips/TripMap";
@@ -97,6 +98,28 @@ export default function TrackRidePage() {
   const driver = trip?.location ? { lat: trip.location.lat, lng: trip.location.lng, heading: trip.location.heading } : null;
   const origin = trip && trip.ride.originLat !== null && trip.ride.originLng !== null ? { lat: trip.ride.originLat, lng: trip.ride.originLng } : null;
   const destination = trip && trip.ride.destLat !== null && trip.ride.destLng !== null ? { lat: trip.ride.destLat, lng: trip.ride.destLng } : null;
+  // AI journey for the ride's whole route: real roads + landmarks on the map, and a
+  // live "next landmark" line so the rider can follow where the car is.
+  const journey = useJourney(
+    origin ? { ...origin, label: trip?.ride.origin } : null,
+    destination ? { ...destination, label: trip?.ride.destination } : null,
+    trip?.ride.departureTime,
+    token,
+    !!trip && trip.ride.status !== "cancelled",
+  );
+  const nextLandmark = useMemo(() => {
+    const route = journey.guide?.route.coordinates;
+    const landmarks = journey.guide?.landmarks ?? [];
+    if (!driver || !route || route.length < 3 || landmarks.length === 0 || trip?.ride.status !== "in-progress") return null;
+    const pos = projectOntoRoute(driver, route);
+    if (pos.offsetKm > 0.5) return null; // off the planned route — don't guess
+    const next = landmarks.find((l) => l.kmFromStart > pos.alongKm + 0.05);
+    if (!next) return null;
+    const kmAway = next.kmFromStart - pos.alongKm;
+    // kmAway is already road distance; etaMinutes expects straight-line km.
+    return { name: next.name, minutes: etaMinutes(kmAway / 1.3, trip?.location?.speedKmh ?? null), km: kmAway };
+  }, [journey.guide, driver?.lat, driver?.lng, trip?.ride.status, trip?.location?.speedKmh]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const vehicle = trip?.driver.vehicle;
   const vehicleText = vehicle ? [vehicle.color, vehicle.make, vehicle.model].filter(Boolean).join(" ") : "";
 
@@ -110,6 +133,8 @@ export default function TrackRidePage() {
             origin={origin}
             destination={destination}
             driverLabel={trip.driver.name}
+            routeLine={journey.guide?.route.coordinates ?? journey.route?.coordinates}
+            landmarks={journey.guide?.landmarks}
           />
         </div>
       )}
@@ -143,6 +168,14 @@ export default function TrackRidePage() {
                 </h1>
               </div>
               <p className="text-sm text-text-muted mt-0.5">{view.detail}</p>
+              {nextLandmark && (
+                <p className="mt-2 flex items-center gap-1.5 rounded-xl bg-violet-50 px-3 py-2 text-xs text-violet-950">
+                  <Sparkles size={13} className="shrink-0 text-violet-600" aria-label="AI" />
+                  <span>
+                    Next landmark: <strong>{nextLandmark.name}</strong> · {formatDistance(nextLandmark.km)}, ~{nextLandmark.minutes} min
+                  </span>
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-3 border-t border-border/60 pt-4">

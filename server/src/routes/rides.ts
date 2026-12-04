@@ -20,7 +20,7 @@ function reliabilityLabel(average: number, count: number): string | null {
   return null;
 }
 
-async function getRatingSummaries(
+export async function getRatingSummaries(
   userIds: string[],
 ): Promise<Map<string, { average: number; count: number; ridesCompleted: number; label: string | null }>> {
   const uniqueIds = [...new Set(userIds)];

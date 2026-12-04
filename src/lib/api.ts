@@ -736,3 +736,77 @@ export function submitManualPayment(
 ): Promise<{ payment: Payment }> {
   return request(`/payments/${bookingId}/manual`, { method: "POST", body: JSON.stringify(input) }, token);
 }
+
+// ---- AI journey & ride insights ----------------------------------------------
+
+export interface JourneyPointInput {
+  lat: number;
+  lng: number;
+  label?: string;
+}
+
+export interface JourneyRoute {
+  // [lat, lng] pairs along the real road route.
+  coordinates: [number, number][];
+  distanceKm: number;
+  // Traffic-adjusted estimate for the departure time; freeFlowMin is empty roads.
+  durationMin: number;
+  freeFlowMin: number;
+  traffic: "light" | "moderate" | "heavy";
+  source: "osrm" | "straight-line";
+}
+
+export interface JourneyLandmark {
+  id: string;
+  name: string;
+  hint: string;
+  lat: number;
+  lng: number;
+  kmFromStart: number;
+  minutesFromStart: number;
+}
+
+export interface JourneyRoad {
+  name: string;
+  kmFromStart: number;
+  lengthKm: number;
+  lat: number;
+  lng: number;
+}
+
+export interface JourneyGuide {
+  route: JourneyRoute;
+  roads: JourneyRoad[];
+  landmarks: JourneyLandmark[];
+  summary: string;
+  tips: { departure: string; meetingPoint: string; safety: string };
+  aiPowered: boolean;
+}
+
+export function fetchJourneyRoute(
+  input: { origin: JourneyPointInput; destination: JourneyPointInput; departureTime?: string },
+  token: string,
+): Promise<{ route: JourneyRoute }> {
+  return request("/ai/route", { method: "POST", body: JSON.stringify(input) }, token);
+}
+
+export function fetchJourneyGuide(
+  input: { origin: JourneyPointInput; destination: JourneyPointInput; departureTime?: string },
+  token: string,
+): Promise<{ guide: JourneyGuide }> {
+  return request("/ai/journey", { method: "POST", body: JSON.stringify(input) }, token);
+}
+
+export interface RideInsight {
+  rideId: string;
+  score: number;
+  reason: string;
+  tags: string[];
+}
+
+export function fetchRideInsights(
+  input: { rideIds: string[]; origin: JourneyPointInput; destination: JourneyPointInput; desiredTime?: string },
+  token: string,
+): Promise<{ insights: RideInsight[] }> {
+  return request("/ai/ride-insights", { method: "POST", body: JSON.stringify(input) }, token);
+}
