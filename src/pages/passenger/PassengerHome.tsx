@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, ArrowUpDown, Car, ChevronRight, Clock, Repeat, Search } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, Car, ChevronRight, Clock, Repeat, Search, Sparkles } from "lucide-react";
 import { Geolocation } from "@capacitor/geolocation";
 import {
   cancelBooking,
@@ -8,6 +8,7 @@ import {
   fetchFrequentPlaces,
   fetchJoinablePoolRequests,
   fetchNearbyRides,
+  fetchNextTrip,
   fetchPickupSuggestions,
   fetchRecommendedRides,
   fetchRecurringPatterns,
@@ -19,6 +20,7 @@ import {
   searchPlaces,
   toggleFavorite,
   type FrequentPlace,
+  type NextTripPrediction,
   type PickupSuggestion,
   type RecurringPattern,
   type RideInsight,
@@ -82,6 +84,8 @@ export default function PassengerHome() {
   const [recurringPatterns, setRecurringPatterns] = useState<RecurringPattern[]>([]);
   const [pickupSuggestions, setPickupSuggestions] = useState<PickupSuggestion[]>([]);
   const [frequentPlaces, setFrequentPlaces] = useState<FrequentPlace[]>([]);
+  // Decision-tree guess of where the passenger usually goes at this time of week.
+  const [nextTrip, setNextTrip] = useState<NextTripPrediction | null>(null);
 
   const [joiningRide, setJoiningRide] = useState<Ride | null>(null);
   const [pickup, setPickup] = useState<PointValue>(emptyPoint);
@@ -149,8 +153,12 @@ export default function PassengerHome() {
       setRecurringPatterns([]);
       setPickupSuggestions([]);
       setFrequentPlaces([]);
+      setNextTrip(null);
       return;
     }
+    fetchNextTrip(token)
+      .then((data) => setNextTrip(data.prediction))
+      .catch(() => setNextTrip(null));
     fetchRecurringPatterns(token)
       .then((data) => setRecurringPatterns(data.patterns))
       .catch(() => setRecurringPatterns([]));
@@ -703,6 +711,29 @@ export default function PassengerHome() {
                 />
               ) : (
                 <>
+                  {nextTrip && !destination.location && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap();
+                        setDestination({ label: nextTrip.destination, location: { lat: nextTrip.lat, lng: nextTrip.lng } });
+                      }}
+                      className="flex w-full items-center gap-3 rounded-2xl bg-violet-50 px-3 py-3 text-left"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white">
+                        <Sparkles size={16} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-violet-700">Your usual trip now</span>
+                        <span className="block truncate text-sm font-bold text-text">{shortPlace(nextTrip.destination)}</span>
+                        <span className="block truncate text-xs text-text-muted">
+                          {Math.round(nextTrip.confidence * 100)}% of your {nextTrip.path.join(", ").replace(/dayType = |timeOfDay = /g, "") || "past"} trips
+                        </span>
+                      </span>
+                      <ChevronRight size={18} className="shrink-0 text-violet-400" />
+                    </button>
+                  )}
+
                   {placeSuggestions.length > 0 && (
                     <div className="flex flex-col">
                       <h2 className="text-xs font-bold uppercase tracking-wide text-text-muted">Recent places</h2>

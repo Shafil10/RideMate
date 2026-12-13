@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, MessageCircle, Phone, Radio } from "lucide-react";
-import { cancelRideAsDriver, endTrip, fetchTrip, startTrip, type TripTrack } from "../../lib/api";
+import { cancelRideAsDriver, endTrip, fetchStopPlan, fetchTrip, startTrip, type StopPlan, type TripTrack } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
 import { useCall } from "../../context/CallContext";
 import { haversineKm } from "../../lib/geo";
@@ -9,6 +9,7 @@ import { formatDistance } from "../../lib/trips";
 import { useShareLocation } from "../../lib/useShareLocation";
 import { BottomSheet, Button, Chip, useToast } from "../../components/ui";
 import TripMap from "../../components/trips/TripMap";
+import StopPlanCard from "../../components/trips/StopPlanCard";
 import { hapticTap } from "../../lib/haptics";
 
 const POLL_MS = 5000;
@@ -51,6 +52,23 @@ export default function DriverTripPage() {
       document.removeEventListener("visibilitychange", load);
     };
   }, [load]);
+
+  // AI stop order (TSP solved by uniform-cost search / genetic algorithm on the server).
+  const [plan, setPlan] = useState<StopPlan | null>(null);
+  const stopCount = trip?.stops.length ?? 0;
+  useEffect(() => {
+    if (!token || stopCount === 0) {
+      setPlan(null);
+      return;
+    }
+    let active = true;
+    fetchStopPlan(rideId, token)
+      .then(({ plan }) => active && setPlan(plan))
+      .catch(() => active && setPlan(null));
+    return () => {
+      active = false;
+    };
+  }, [token, rideId, stopCount]);
 
   const status = trip?.ride.status;
   const live = status === "in-progress";
@@ -192,6 +210,8 @@ export default function DriverTripPage() {
                     );
                   })}
                 </div>
+
+                {plan && status !== "completed" && status !== "cancelled" && <StopPlanCard plan={plan} />}
 
                 {status === "scheduled" && (
                   <div className="flex flex-col gap-2">

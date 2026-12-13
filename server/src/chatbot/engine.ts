@@ -44,7 +44,7 @@ const topics: Topic[] = [
     id: "ai-features",
     keywords: ["ai feature", "artificial intelligence", "the ai", "matching", "recommend", "prediction", "smart"],
     reply:
-      "RideMate's AI features are live: geographic route matching, fair fare calculation (with rush-hour pricing), reliability scores from real ratings, smart pickup-point suggestions, and recurring-ride detection. Trust & safety enhancements are next on the roadmap.",
+      "RideMate's AI features are live: an AI journey guide with landmarks, fuzzy-logic ride matching, expert-system trust badges, an AI stop order for drivers, 'your usual trip' predictions, fair fares with rush-hour pricing, smart pickup suggestions and recurring-ride detection.",
   },
   {
     id: "universities",

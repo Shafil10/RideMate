@@ -4,6 +4,7 @@ import { requireAuth, optionalAuth } from "../middleware/auth.js";
 import { haversineKm, matchToRoute, estimateFairFare } from "../lib/geo.js";
 import { BookingError, DRIVER_SELECT, createBooking } from "../lib/booking.js";
 import { notify } from "../lib/push.js";
+import { assessTrust, type TrustAssessment } from "../ai/trustAdvisor.js";
 
 const router = Router();
 
@@ -20,13 +21,13 @@ function reliabilityLabel(average: number, count: number): string | null {
   return null;
 }
 
-export async function getRatingSummaries(
-  userIds: string[],
-): Promise<Map<string, { average: number; count: number; ridesCompleted: number; label: string | null }>> {
+type RatingSummary = { average: number; count: number; ridesCompleted: number; label: string | null; trust: TrustAssessment };
+
+export async function getRatingSummaries(userIds: string[]): Promise<Map<string, RatingSummary>> {
   const uniqueIds = [...new Set(userIds)];
   if (uniqueIds.length === 0) return new Map();
 
-  const [grouped, completedCounts] = await Promise.all([
+  const [grouped, completedCounts, cancelledCounts, vehicles] = await Promise.all([
     prisma.rating.groupBy({
       by: ["ratedId"],
       where: { ratedId: { in: uniqueIds } },
@@ -35,22 +36,39 @@ export async function getRatingSummaries(
     }),
     prisma.ride.groupBy({
       by: ["driverId"],
-      where: { driverId: { in: uniqueIds }, departureTime: { lt: new Date() } },
+      where: { driverId: { in: uniqueIds }, departureTime: { lt: new Date() }, status: { not: "cancelled" } },
       _count: { id: true },
     }),
+    prisma.ride.groupBy({
+      by: ["driverId"],
+      where: { driverId: { in: uniqueIds }, status: "cancelled" },
+      _count: { id: true },
+    }),
+    prisma.user.findMany({ where: { id: { in: uniqueIds } }, select: { id: true, vehiclePlate: true } }),
   ]);
 
   const completedMap = new Map(completedCounts.map((c) => [c.driverId, c._count.id]));
+  const cancelledMap = new Map(cancelledCounts.map((c) => [c.driverId, c._count.id]));
+  const hasVehicle = new Set(vehicles.filter((v) => v.vehiclePlate).map((v) => v.id));
 
-  const map = new Map<string, { average: number; count: number; ridesCompleted: number; label: string | null }>();
+  const map = new Map<string, RatingSummary>();
   for (const g of grouped) {
     const average = Math.round((g._avg.score ?? 0) * 10) / 10;
     const count = g._count.score;
+    const ridesCompleted = completedMap.get(g.ratedId) ?? 0;
     map.set(g.ratedId, {
       average,
       count,
-      ridesCompleted: completedMap.get(g.ratedId) ?? 0,
+      ridesCompleted,
       label: reliabilityLabel(average, count),
+      // Expert-system trust assessment (certainty factors + Bayesian completion rate).
+      trust: assessTrust({
+        ratingAverage: average,
+        ratingCount: count,
+        ridesCompleted,
+        ridesCancelled: cancelledMap.get(g.ratedId) ?? 0,
+        hasVehicleDetails: hasVehicle.has(g.ratedId),
+      }),
     });
   }
   return map;

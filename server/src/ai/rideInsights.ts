@@ -1,5 +1,6 @@
 import { estimateFairFare, haversineKm, matchToRoute, type LatLng } from "../lib/geo.js";
 import { cleanText, groqJson } from "../lib/groq.js";
+import { fuzzyMatchScore } from "./fuzzy.js";
 
 // "Why this ride?" for search results. The ranking itself is deterministic —
 // computed here from facts (how close the driver passes, timing, rating, price) —
@@ -64,13 +65,16 @@ export function rideFacts(ride: InsightRide, origin: LatLng, destination: LatLng
   };
 }
 
+// Match score 0-100 from a fuzzy inference system (see fuzzy.ts): walking
+// distance, timing, price and rating are fuzzified and combined by IF-THEN rules.
+// Missing facts fall back to middling values so they neither help nor hurt much.
 export function scoreRide(f: RideFacts): number {
-  const walk = (f.pickupWalkM ?? 600) + (f.dropoffWalkM ?? 600);
-  const proximity = Math.max(0, 1 - walk / 1200) * 40;
-  const timing = f.minutesFromWanted === null ? 15 : Math.max(0, 1 - Math.abs(f.minutesFromWanted) / 90) * 25;
-  const trust = f.rating && f.rating.count > 0 ? (f.rating.average / 5) * 20 * Math.min(1, 0.6 + f.rating.count / 10) : 10;
-  const price = f.fairFare === null ? 8 : f.fare <= f.fairFare ? 15 : Math.max(0, 1 - (f.fare - f.fairFare) / f.fairFare) * 15;
-  return Math.round(proximity + timing + trust + price);
+  return fuzzyMatchScore({
+    walkM: (f.pickupWalkM ?? 450) + (f.dropoffWalkM ?? 450),
+    minutesOff: f.minutesFromWanted ?? 20,
+    priceRatio: f.fairFare ? f.fare / f.fairFare : 1,
+    rating: f.rating && f.rating.count > 0 ? f.rating.average : 4,
+  });
 }
 
 export function rideTags(f: RideFacts): string[] {

@@ -4,6 +4,8 @@ import { requireAuth } from "../middleware/auth.js";
 import { buildJourneyGuide, buildJourneyRoute } from "../ai/journey.js";
 import { buildRideInsights } from "../ai/rideInsights.js";
 import { getRatingSummaries } from "./rides.js";
+import { planStops, type PlanStop } from "../ai/stopPlanner.js";
+import { predictNextTrip } from "../ai/decisionTree.js";
 
 const router = Router();
 
@@ -98,6 +100,72 @@ router.post("/ride-insights", requireAuth, async (req, res) => {
     wanted,
   );
   res.json({ insights });
+});
+
+// Driver: best order to visit this ride's pickups and drop-offs (see stopPlanner.ts).
+router.get("/stop-plan/:rideId", requireAuth, async (req, res) => {
+  const ride = await prisma.ride.findUnique({
+    where: { id: req.params.rideId },
+    select: {
+      driverId: true, originLat: true, originLng: true, destLat: true, destLng: true,
+      bookings: {
+        where: { status: "confirmed" },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true, pickupPoint: true, pickupLat: true, pickupLng: true,
+          dropoffPoint: true, dropoffLat: true, dropoffLng: true,
+          rider: { select: { name: true } },
+        },
+      },
+    },
+  });
+  if (!ride || ride.driverId !== req.user!.sub) return res.status(404).json({ error: "Ride not found." });
+  if (ride.originLat === null || ride.originLng === null || ride.destLat === null || ride.destLng === null) {
+    return res.json({ plan: null });
+  }
+
+  const stops: PlanStop[] = [];
+  for (const b of ride.bookings) {
+    if (b.pickupLat !== null && b.pickupLng !== null) {
+      stops.push({ bookingId: b.id, riderName: b.rider.name, kind: "pickup", label: b.pickupPoint, lat: b.pickupLat, lng: b.pickupLng });
+    }
+    if (b.dropoffPoint && b.dropoffLat !== null && b.dropoffLng !== null) {
+      stops.push({ bookingId: b.id, riderName: b.rider.name, kind: "dropoff", label: b.dropoffPoint, lat: b.dropoffLat, lng: b.dropoffLng });
+    }
+  }
+  if (stops.length < 2) return res.json({ plan: null });
+
+  res.json({
+    plan: planStops({ lat: ride.originLat, lng: ride.originLng }, { lat: ride.destLat, lng: ride.destLng }, stops.slice(0, 16)),
+  });
+});
+
+// Passenger: where they usually go at this time of the week, learned with a
+// decision tree from their own past bookings.
+router.get("/next-trip", requireAuth, async (req, res) => {
+  const bookings = await prisma.booking.findMany({
+    where: { riderId: req.user!.sub, status: "confirmed" },
+    orderBy: { createdAt: "desc" },
+    take: 60,
+    select: {
+      pickupPoint: true, dropoffPoint: true, dropoffLat: true, dropoffLng: true,
+      ride: { select: { departureTime: true, destination: true, destLat: true, destLng: true } },
+    },
+  });
+  const trips = bookings.map((b) => ({
+    when: b.ride.departureTime,
+    from: b.pickupPoint,
+    to: b.dropoffPoint || b.ride.destination,
+    lat: b.dropoffPoint ? b.dropoffLat : b.ride.destLat,
+    lng: b.dropoffPoint ? b.dropoffLng : b.ride.destLng,
+  }));
+
+  const prediction = predictNextTrip(trips, new Date());
+  // Below 50% the tree is guessing — better to suggest nothing.
+  if (!prediction || prediction.confidence < 0.5) return res.json({ prediction: null });
+  const where = trips.find((t) => t.to === prediction.destination && t.lat !== null && t.lng !== null);
+  if (!where) return res.json({ prediction: null });
+  res.json({ prediction: { ...prediction, lat: where.lat, lng: where.lng } });
 });
 
 export default router;

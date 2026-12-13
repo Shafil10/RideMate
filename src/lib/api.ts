@@ -38,7 +38,14 @@ export interface Ride {
   // Only ever populated once you have a booking on this ride — never shown
   // while just browsing/searching, so it's null until myBooking is set.
   driverPhone: string | null;
-  driverRating: { average: number; count: number; ridesCompleted: number; label: string | null } | null;
+  driverRating: {
+    average: number;
+    count: number;
+    ridesCompleted: number;
+    label: string | null;
+    // Expert-system trust assessment (certainty factor in [-1, 1]).
+    trust?: DriverTrust;
+  } | null;
   driverVehicle: { make: string | null; model: string | null; color: string | null; plate: string | null; seats: number | null } | null;
   createdAt: string;
   status: RideStatus;
@@ -809,4 +816,46 @@ export function fetchRideInsights(
   token: string,
 ): Promise<{ insights: RideInsight[] }> {
   return request("/ai/ride-insights", { method: "POST", body: JSON.stringify(input) }, token);
+}
+
+export interface DriverTrust {
+  level: "high" | "good" | "unknown" | "caution";
+  certainty: number;
+  completionChance: number;
+  reasons: string[];
+}
+
+export interface StopPlanStop {
+  bookingId: string;
+  riderName: string;
+  kind: "pickup" | "dropoff";
+  label: string;
+  lat: number;
+  lng: number;
+}
+
+export interface StopPlan {
+  stops: StopPlanStop[];
+  totalKm: number;
+  bookingOrderKm: number;
+  savedKm: number;
+  solvedBy: "UCS" | "GA";
+  comparison: { algorithm: "UCS" | "BFS" | "DFS" | "IDS" | "GA"; km: number; nodesExpanded: number; optimal: boolean }[];
+}
+
+export function fetchStopPlan(rideId: string, token: string): Promise<{ plan: StopPlan | null }> {
+  return request(`/ai/stop-plan/${encodeURIComponent(rideId)}`, undefined, token);
+}
+
+export interface NextTripPrediction {
+  destination: string;
+  confidence: number;
+  path: string[];
+  trainedOn: number;
+  lat: number;
+  lng: number;
+}
+
+export function fetchNextTrip(token: string): Promise<{ prediction: NextTripPrediction | null }> {
+  return request("/ai/next-trip", undefined, token);
 }

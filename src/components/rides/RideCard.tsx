@@ -1,9 +1,9 @@
 import { type ReactNode, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { Heart, ArrowRight, Users, Clock3, Phone, MessageCircle, Share2, LocateFixed, Wallet, Route, Sparkles } from "lucide-react";
+import { Heart, ArrowRight, Users, Clock3, Phone, MessageCircle, Share2, LocateFixed, Wallet, Route, Sparkles, ShieldCheck, ShieldAlert } from "lucide-react";
 import { Avatar, Button, Card, Chip, StarRating, useToast } from "../ui";
-import type { Ride } from "../../lib/api";
+import type { DriverTrust, Ride } from "../../lib/api";
 import { useCall } from "../../context/CallContext";
 import { useAuth } from "../../context/AuthContext";
 import { departsIn } from "../../lib/time";
@@ -22,7 +22,7 @@ interface RideCardProps {
   favBusy?: boolean;
   requireLogin?: boolean;
   // AI match explanation from /ai/ride-insights, shown on search results.
-  insight?: { reason: string; tags: string[]; best?: boolean } | null;
+  insight?: { reason: string; tags: string[]; score?: number; best?: boolean } | null;
 }
 
 export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, busy, favBusy, requireLogin, insight }: RideCardProps) {
@@ -110,7 +110,10 @@ export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, bus
           <div className="min-w-0">
             <div className="text-[15px] font-bold text-text truncate">{ride.driverName}</div>
             {ride.driverRating ? (
-              <StarRating value={ride.driverRating.average} count={ride.driverRating.count} showValue size={12} />
+              <>
+                <StarRating value={ride.driverRating.average} count={ride.driverRating.count} showValue size={12} />
+                {ride.driverRating.trust && <TrustBadge trust={ride.driverRating.trust} />}
+              </>
             ) : (
               <span className="text-xs text-text-muted">New driver</span>
             )}
@@ -161,7 +164,10 @@ export default function RideCard({ ride, onJoin, onCancel, onToggleFavorite, bus
         <div className="flex flex-col gap-1.5 rounded-2xl bg-violet-50 px-3 py-2.5">
           <div className="flex gap-2 text-xs leading-snug text-violet-950">
             <Sparkles size={14} className="mt-px shrink-0 text-violet-600" aria-label="AI" />
-            <span>{insight.reason}</span>
+            <span className="flex-1">{insight.reason}</span>
+            {typeof insight.score === "number" && (
+              <span className="shrink-0 self-start rounded-full bg-violet-600 px-2 py-0.5 text-[10.5px] font-bold text-white">{insight.score}% match</span>
+            )}
           </div>
           {insight.tags.length > 0 && (
             <div className="flex flex-wrap gap-1 pl-6">
@@ -298,5 +304,40 @@ function ActionTile({ icon, label, onClick, highlight }: { icon: ReactNode; labe
       {icon}
       {label}
     </button>
+  );
+}
+
+const TRUST_STYLE: Record<DriverTrust["level"], { text: string; className: string } | null> = {
+  high: { text: "Trusted driver", className: "bg-emerald-50 text-emerald-700" },
+  good: { text: "Good standing", className: "bg-sky-50 text-sky-700" },
+  unknown: null,
+  caution: { text: "Use caution", className: "bg-amber-50 text-amber-800" },
+};
+
+// Result of the server's rule-based trust expert system; tap to see which rules fired.
+function TrustBadge({ trust }: { trust: DriverTrust }) {
+  const [open, setOpen] = useState(false);
+  const style = TRUST_STYLE[trust.level];
+  if (!style) return null;
+  const Icon = trust.level === "caution" ? ShieldAlert : ShieldCheck;
+  return (
+    <div className="mt-1">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className={clsx("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold", style.className)}
+      >
+        <Icon size={11} /> {style.text} · {Math.round(Math.abs(trust.certainty) * 100)}% sure
+      </button>
+      {open && (
+        <ul className="mt-1 list-disc pl-4 text-[11px] leading-snug text-text-muted">
+          {trust.reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+          <li>Completes about {Math.round(trust.completionChance * 100)}% of rides</li>
+        </ul>
+      )}
+    </div>
   );
 }
