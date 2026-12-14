@@ -100,8 +100,12 @@ export default function LoginPage() {
   async function handleVehicleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const seats = Number(vehicleSeats);
-    if (!vehicleMake || !vehicleModel || !vehicleColor || !vehiclePlate || !seats) {
+    if (!vehicleMake.trim() || !vehicleModel.trim() || !vehicleColor.trim() || !vehiclePlate.trim() || !seats) {
       setError("All vehicle details are required.");
+      return;
+    }
+    if (!Number.isInteger(seats) || seats < 1 || seats > 8) {
+      setError("Seats must be a whole number from 1 to 8.");
       return;
     }
     await sendSignupOtp({ make: vehicleMake, model: vehicleModel, color: vehicleColor, plate: vehiclePlate, seats });

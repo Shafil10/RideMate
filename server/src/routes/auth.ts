@@ -4,6 +4,7 @@ import { prisma } from "../prisma.js";
 import { signToken, requireAuth } from "../middleware/auth.js";
 import { isEmailConfigured, sendOtpEmail, sendPasswordResetEmail } from "../email/sender.js";
 import { resolveUniversityFromEmail } from "../lib/universityDomains.js";
+import { hasVehicle, parseVehicle } from "../lib/vehicle.js";
 
 const router = Router();
 
@@ -61,10 +62,9 @@ router.post("/signup/start", async (req, res) => {
     return res.status(400).json({ error: "Please sign up with a valid university email address (e.g. you@northsouth.edu)." });
   }
 
-  if (role === "driver") {
-    if (!vehicle || !vehicle.make || !vehicle.model || !vehicle.color || !vehicle.plate || !vehicle.seats) {
-      return res.status(400).json({ error: "Vehicle make, model, color, plate, and seats are required for drivers." });
-    }
+  const parsedVehicle = role === "driver" ? parseVehicle(vehicle) : null;
+  if (parsedVehicle && !parsedVehicle.ok) {
+    return res.status(400).json({ error: parsedVehicle.error });
   }
 
   if (!isEmailConfigured()) {
@@ -80,16 +80,9 @@ router.post("/signup/start", async (req, res) => {
   const otpCode = generateOtp();
   const otpExpiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
 
-  const vehicleFields =
-    role === "driver"
-      ? {
-          vehicleMake: String(vehicle.make),
-          vehicleModel: String(vehicle.model),
-          vehicleColor: String(vehicle.color),
-          vehiclePlate: String(vehicle.plate),
-          vehicleSeats: Number(vehicle.seats),
-        }
-      : { vehicleMake: null, vehicleModel: null, vehicleColor: null, vehiclePlate: null, vehicleSeats: null };
+  const vehicleFields = parsedVehicle?.ok
+    ? parsedVehicle.fields
+    : { vehicleMake: null, vehicleModel: null, vehicleColor: null, vehiclePlate: null, vehicleSeats: null };
 
   const phoneNumberStr = String(phoneNumber).trim();
 
@@ -245,9 +238,9 @@ router.post("/reset-password/verify", async (req, res) => {
   res.json({ token, user: publicUser(user) });
 });
 
-// Updates which home screen/tab set a user lands on after login. Never checked as
-// a permission gate anywhere — any authenticated user can still offer or request a
-// ride regardless of this value.
+// Updates which home screen/tab set a user lands on after login. Switching to
+// driver mode needs the car's details on file first (PATCH /vehicle); offering a
+// student-driver ride checks the same thing (see POST /rides).
 router.patch("/me", requireAuth, async (req, res) => {
   const { defaultRole } = req.body ?? {};
 
@@ -255,11 +248,26 @@ router.patch("/me", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "defaultRole must be \"passenger\" or \"driver\"." });
   }
 
+  if (defaultRole === "driver") {
+    const current = await prisma.user.findUnique({ where: { id: req.user!.sub }, select: { vehiclePlate: true, vehicleSeats: true } });
+    if (!current || !hasVehicle(current)) {
+      return res.status(400).json({ error: "Add your vehicle details before switching to driver mode.", code: "VEHICLE_REQUIRED" });
+    }
+  }
+
   const user = await prisma.user.update({
     where: { id: req.user!.sub },
     data: { defaultRole },
   });
 
+  res.json({ user: publicUser(user) });
+});
+
+// Adds or changes the driver's car (Profile > Your vehicle).
+router.patch("/vehicle", requireAuth, async (req, res) => {
+  const parsed = parseVehicle(req.body?.vehicle);
+  if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+  const user = await prisma.user.update({ where: { id: req.user!.sub }, data: parsed.fields });
   res.json({ user: publicUser(user) });
 });
 

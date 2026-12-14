@@ -3,6 +3,7 @@ import { prisma } from "../prisma.js";
 import { requireAuth, optionalAuth } from "../middleware/auth.js";
 import { matchToRoute } from "../lib/geo.js";
 import { computeSegmentFare } from "./rides.js";
+import { driverVehicleProblem } from "../lib/vehicle.js";
 
 const router = Router();
 
@@ -291,12 +292,15 @@ router.post("/:id/fulfill", requireAuth, async (req, res) => {
     }
   } else {
     const seats = Number(seatsTotal);
-    if (!Number.isFinite(seats) || seats < seatsNeeded) {
+    if (!Number.isInteger(seats) || seats < seatsNeeded) {
       return res.status(400).json({ error: `seatsTotal must be at least ${seatsNeeded} to fulfill this request.` });
     }
+    const rideType = type === "shared-taxi" ? "shared-taxi" : "student-driver";
+    const problem = rideType === "student-driver" ? await driverVehicleProblem(req.user!.sub, seats) : null;
+    if (problem) return res.status(400).json(problem);
     ride = await prisma.ride.create({
       data: {
-        type: type === "shared-taxi" ? "shared-taxi" : "student-driver",
+        type: rideType,
         origin: request.origin,
         originLat: request.originLat,
         originLng: request.originLng,

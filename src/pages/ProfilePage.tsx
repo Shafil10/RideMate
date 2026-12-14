@@ -1,15 +1,29 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Car, GraduationCap, LogOut, Pencil, Trash2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { hasVehicle } from "../lib/api";
 import { Avatar, Card, Button, Input, BottomSheet } from "../components/ui";
 import { useToast } from "../components/ui";
 
 export default function ProfilePage() {
-  const { user, logout, setDefaultRole, updateProfile, deleteAccount } = useAuth();
+  const { user, logout, setDefaultRole, updateProfile, updateVehicle, deleteAccount } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Vehicle sheet: opened from "Edit vehicle", from Driver mode when no car is on
+  // file yet (then it switches mode after saving), or via ?vehicle=1 from Driver home.
+  const [vehicleOpen, setVehicleOpen] = useState(searchParams.get("vehicle") === "1");
+  const [switchAfterVehicle, setSwitchAfterVehicle] = useState(searchParams.get("vehicle") === "1");
+  const [make, setMake] = useState(user?.vehicleMake ?? "");
+  const [model, setModel] = useState(user?.vehicleModel ?? "");
+  const [color, setColor] = useState(user?.vehicleColor ?? "");
+  const [plate, setPlate] = useState(user?.vehiclePlate ?? "");
+  const [seats, setSeats] = useState(user?.vehicleSeats ? String(user.vehicleSeats) : "");
+  const [vehicleError, setVehicleError] = useState<string | null>(null);
+  const [vehicleBusy, setVehicleBusy] = useState(false);
 
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(user?.name ?? "");
@@ -25,8 +39,55 @@ export default function ProfilePage() {
 
   if (!user) return null;
 
+  function openVehicle(thenSwitch: boolean) {
+    setMake(user!.vehicleMake ?? "");
+    setModel(user!.vehicleModel ?? "");
+    setColor(user!.vehicleColor ?? "");
+    setPlate(user!.vehiclePlate ?? "");
+    setSeats(user!.vehicleSeats ? String(user!.vehicleSeats) : "");
+    setVehicleError(null);
+    setSwitchAfterVehicle(thenSwitch);
+    setVehicleOpen(true);
+  }
+
+  function closeVehicle() {
+    setVehicleOpen(false);
+    if (searchParams.has("vehicle")) setSearchParams({}, { replace: true });
+  }
+
+  async function handleSaveVehicle(e: React.FormEvent) {
+    e.preventDefault();
+    setVehicleError(null);
+    const seatCount = Number(seats);
+    if (!make.trim() || !model.trim() || !color.trim() || !plate.trim() || !Number.isInteger(seatCount) || seatCount < 1 || seatCount > 8) {
+      setVehicleError("Fill in every field. Seats must be a whole number from 1 to 8.");
+      return;
+    }
+    setVehicleBusy(true);
+    try {
+      await updateVehicle({ make, model, color, plate, seats: seatCount });
+      closeVehicle();
+      if (switchAfterVehicle) {
+        await setDefaultRole("driver");
+        showToast("Vehicle saved. You're in driver mode.");
+        navigate("/driver");
+      } else {
+        showToast("Vehicle saved.");
+      }
+    } catch (err) {
+      setVehicleError(err instanceof Error ? err.message : "Couldn't save your vehicle.");
+    } finally {
+      setVehicleBusy(false);
+    }
+  }
+
   async function switchRole(role: "passenger" | "driver") {
     if (role === user!.defaultRole) return;
+    // Drivers must have their car on file first, so passengers know what to look for.
+    if (role === "driver" && !hasVehicle(user!)) {
+      openVehicle(true);
+      return;
+    }
     try {
       await setDefaultRole(role);
       showToast(`Switched to ${role} mode`);
@@ -114,7 +175,34 @@ export default function ProfilePage() {
             <span className="text-xs font-semibold text-text">Driver</span>
           </button>
         </div>
+        {!hasVehicle(user) && (
+          <p className="text-xs text-text-muted mt-3">Driver mode needs your car's details. You'll be asked for them when you switch.</p>
+        )}
       </Card>
+
+      {(hasVehicle(user) || user.defaultRole === "driver") && (
+        <Card padding="md" className="mb-4">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="font-display font-bold text-sm text-text">Your vehicle</h2>
+            <button type="button" onClick={() => openVehicle(false)} className="flex items-center gap-1 text-xs font-semibold text-primary">
+              <Pencil size={12} /> {hasVehicle(user) ? "Edit" : "Add"}
+            </button>
+          </div>
+          {hasVehicle(user) ? (
+            <div className="flex items-center gap-3">
+              <Car size={20} className="text-driver shrink-0" />
+              <div className="text-sm text-text">
+                {[user.vehicleColor, user.vehicleMake, user.vehicleModel].filter(Boolean).join(" ")}
+                <div className="text-xs text-text-muted">
+                  {user.vehiclePlate} · {user.vehicleSeats} seat{user.vehicleSeats === 1 ? "" : "s"}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-danger">No vehicle on file. Add one before offering rides.</p>
+          )}
+        </Card>
+      )}
 
       <Button variant="outline" fullWidth icon={<LogOut size={18} />} onClick={logout} className="mt-2">
         Log out
@@ -143,6 +231,34 @@ export default function ProfilePage() {
           <Input label="Phone number" type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} required />
           <Button type="submit" loading={saving} fullWidth className="mt-2">
             Save changes
+          </Button>
+        </form>
+      </BottomSheet>
+
+      <BottomSheet open={vehicleOpen} onClose={closeVehicle} title="Your vehicle">
+        <form onSubmit={handleSaveVehicle} className="flex flex-col gap-4">
+          <p className="text-sm text-text-muted -mt-1">
+            {switchAfterVehicle ? "To drive with RideMate, tell passengers which car to look for. " : ""}
+            This shows on every ride you offer.
+          </p>
+          {vehicleError && <div className="bg-danger-light text-danger text-sm font-medium rounded-xl px-4 py-3">{vehicleError}</div>}
+          <Input label="Make" value={make} onChange={(e) => setMake(e.target.value)} placeholder="e.g. Toyota" maxLength={40} required />
+          <Input label="Model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="e.g. Axio" maxLength={40} required />
+          <Input label="Color" value={color} onChange={(e) => setColor(e.target.value)} placeholder="e.g. White" maxLength={40} required />
+          <Input label="License plate" value={plate} onChange={(e) => setPlate(e.target.value)} placeholder="e.g. DHA-1234" maxLength={20} required />
+          <Input
+            label="Passenger seats"
+            type="number"
+            min={1}
+            max={8}
+            inputMode="numeric"
+            value={seats}
+            onChange={(e) => setSeats(e.target.value)}
+            placeholder="e.g. 4"
+            required
+          />
+          <Button type="submit" variant="driver" loading={vehicleBusy} fullWidth className="mt-2">
+            {switchAfterVehicle ? "Save and switch to driver" : "Save vehicle"}
           </Button>
         </form>
       </BottomSheet>

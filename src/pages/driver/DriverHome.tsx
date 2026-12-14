@@ -6,6 +6,7 @@ import {
   fetchMyOfferedRides,
   fetchNearbyRideRequests,
   fulfillRideRequest,
+  hasVehicle,
   type DriverRide,
   type Ride,
   type RideRequest,
@@ -204,7 +205,15 @@ export default function DriverHome() {
 
       <Card className="flex flex-col gap-4">
         <h2 className="font-display text-lg font-bold text-text">Offer a ride</h2>
-        {user?.vehicleMake && (
+        {user && !hasVehicle(user) && form.type === "student-driver" && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-danger-light px-4 py-3 -mt-1">
+            <p className="text-xs font-medium text-danger">Add your car's make, model, color, plate and seats before offering a ride.</p>
+            <Button size="sm" variant="driver" onClick={() => navigate("/profile?vehicle=1")}>
+              Add vehicle
+            </Button>
+          </div>
+        )}
+        {user && hasVehicle(user) && (
           <div className="text-xs text-driver-dark bg-driver-light rounded-2xl px-4 py-2.5 -mt-1">
             🚗 Registered vehicle: {[user.vehicleColor, user.vehicleMake, user.vehicleModel].filter(Boolean).join(" ")}
             {user.vehiclePlate && <> · {user.vehiclePlate}</>}
@@ -285,6 +294,7 @@ export default function DriverHome() {
           <Input
             type="number"
             min={1}
+            max={form.type === "student-driver" && user?.vehicleSeats ? user.vehicleSeats : 8}
             label="Seats total"
             value={form.seatsTotal}
             onChange={(e) => setForm({ ...form, seatsTotal: Number(e.target.value) })}

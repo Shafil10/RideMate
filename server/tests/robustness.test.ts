@@ -3,13 +3,13 @@ import request from "supertest";
 import app from "../src/app.js";
 import { prisma } from "../src/prisma.js";
 import { setMessagingForTests } from "../src/lib/push.js";
-import { auth, cleanupUsers, makeRide, makeUser } from "./helpers.js";
+import { auth, cleanupUsers, makeRide, makeUser, TEST_VEHICLE } from "./helpers.js";
 
 let driver: Awaited<ReturnType<typeof makeUser>>;
 let riders: Awaited<ReturnType<typeof makeUser>>[] = [];
 
 beforeAll(async () => {
-  driver = await makeUser("rb-driver");
+  driver = await makeUser("rb-driver", TEST_VEHICLE);
   riders = await Promise.all([makeUser("rb-r1"), makeUser("rb-r2"), makeUser("rb-r3"), makeUser("rb-r4")]);
 });
 

@@ -444,6 +444,12 @@ export function updateDefaultRole(defaultRole: UserRole, token: string): Promise
   return request("/auth/me", { method: "PATCH", body: JSON.stringify({ defaultRole }) }, token);
 }
 
+export function updateVehicle(vehicle: VehicleInput, token: string): Promise<{ user: AuthUser }> {
+  return request("/auth/vehicle", { method: "PATCH", body: JSON.stringify({ vehicle }) }, token);
+}
+
+export const hasVehicle = (u: Pick<AuthUser, "vehiclePlate" | "vehicleSeats">) => Boolean(u.vehiclePlate && u.vehicleSeats);
+
 export function updateProfile(
   input: { name?: string; phoneNumber?: string; email?: string },
   token: string,

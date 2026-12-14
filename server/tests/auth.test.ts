@@ -201,6 +201,54 @@ describe("Signup email domain validation", () => {
   });
 });
 
+describe("driver vehicle details", () => {
+  const vehicle = { make: "Toyota", model: "Axio", color: "White", plate: "dha-1234", seats: 4 };
+  const startDriver = (email: string, v: object) =>
+    request(app).post("/api/auth/signup/start").send({
+      name: "Vehicle Check", email, password: "testpass123", phoneNumber: "01700000000", defaultRole: "driver", vehicle: v,
+    });
+
+  it("rejects blank, impossible or malformed vehicle details at signup", async () => {
+    expect((await startDriver(testEmail("v-blank"), { ...vehicle, make: "   " })).status).toBe(400);
+    expect((await startDriver(testEmail("v-seats0"), { ...vehicle, seats: 0 })).status).toBe(400);
+    expect((await startDriver(testEmail("v-seats40"), { ...vehicle, seats: 40 })).status).toBe(400);
+    expect((await startDriver(testEmail("v-seatsfrac"), { ...vehicle, seats: 2.5 })).status).toBe(400);
+    expect((await startDriver(testEmail("v-plate"), { ...vehicle, plate: "<b>" })).status).toBe(400);
+  });
+
+  it("makes a passenger add their car before switching to driver mode or offering a ride", async () => {
+    const email = testEmail("switcher");
+    await request(app).post("/api/auth/signup/start").send({
+      name: "Switcher", email, password: "testpass123", phoneNumber: "01700000000", defaultRole: "passenger",
+    });
+    const { body } = await request(app).post("/api/auth/signup/verify").send({ email, code: capturedOtps.get(email) });
+    const auth = { Authorization: `Bearer ${body.token}` };
+    const ride = {
+      type: "student-driver", origin: "A", destination: "B", university: "NSU",
+      departureTime: new Date(Date.now() + 3600_000).toISOString(), seatsTotal: 3, farePerSeat: 80,
+    };
+
+    const blocked = await request(app).patch("/api/auth/me").set(auth).send({ defaultRole: "driver" });
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.code).toBe("VEHICLE_REQUIRED");
+    expect((await request(app).post("/api/rides").set(auth).send(ride)).body.code).toBe("VEHICLE_REQUIRED");
+    // A shared taxi needs no personal car.
+    const taxi = await request(app).post("/api/rides").set(auth).send({ ...ride, type: "shared-taxi" });
+    expect(taxi.status).toBe(201);
+
+    expect((await request(app).patch("/api/auth/vehicle").set(auth).send({ vehicle: { ...vehicle, seats: "x" } })).status).toBe(400);
+    const saved = await request(app).patch("/api/auth/vehicle").set(auth).send({ vehicle });
+    expect(saved.status).toBe(200);
+    expect(saved.body.user.vehiclePlate).toBe("DHA-1234");
+
+    expect((await request(app).patch("/api/auth/me").set(auth).send({ defaultRole: "driver" })).status).toBe(200);
+    expect((await request(app).post("/api/rides").set(auth).send({ ...ride, seatsTotal: 6 })).status).toBe(400); // car has 4
+    const ok = await request(app).post("/api/rides").set(auth).send(ride);
+    expect(ok.status).toBe(201);
+    await prisma.ride.deleteMany({ where: { id: { in: [ok.body.ride.id, taxi.body.ride.id] } } });
+  });
+});
+
 describe("POST /api/auth/reset-password/start + /verify", () => {
   it("rejects a reset request for an unknown email", async () => {
     const res = await request(app)

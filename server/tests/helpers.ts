@@ -8,7 +8,9 @@ let counter = 0;
 
 // Creates a user and returns a signed session for them. Emails carry a random
 // suffix so parallel test files never collide.
-export async function makeUser(label: string, extra: { phoneNumber?: string } = {}) {
+export const TEST_VEHICLE = { vehicleMake: "Toyota", vehicleModel: "Axio", vehicleColor: "White", vehiclePlate: "DHA-1234", vehicleSeats: 4 };
+
+export async function makeUser(label: string, extra: { phoneNumber?: string } & Partial<typeof TEST_VEHICLE> = {}) {
   const email = `vitest-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${++counter}@nsu.edu.bd`;
   const passwordHash = await bcrypt.hash("testpass123", 4);
   const user = await prisma.user.create({

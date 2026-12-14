@@ -8,6 +8,7 @@ import {
   verifyPasswordReset as verifyPasswordResetRequest,
   updateDefaultRole,
   updateProfile as updateProfileRequest,
+  updateVehicle as updateVehicleRequest,
   deleteAccount as deleteAccountRequest,
   UNAUTHORIZED_EVENT,
   type AuthUser,
@@ -38,6 +39,7 @@ interface AuthContextValue {
   logout: () => void;
   setDefaultRole: (role: UserRole) => Promise<void>;
   updateProfile: (input: { name?: string; phoneNumber?: string; email?: string }) => Promise<void>;
+  updateVehicle: (vehicle: VehicleInput) => Promise<void>;
   deleteAccount: (password: string) => Promise<void>;
 }
 
@@ -144,15 +146,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(null);
   }
 
-  async function setDefaultRole(role: UserRole) {
-    if (!token) return;
-    const { user: updated } = await updateDefaultRole(role, token);
+  function storeUser(updated: AuthUser) {
     setUser(updated);
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored);
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...parsed, user: updated }));
     }
+  }
+
+  async function setDefaultRole(role: UserRole) {
+    if (!token) return;
+    const { user: updated } = await updateDefaultRole(role, token);
+    storeUser(updated);
+  }
+
+  async function updateVehicle(vehicle: VehicleInput) {
+    if (!token) return;
+    const { user: updated } = await updateVehicleRequest(vehicle, token);
+    storeUser(updated);
   }
 
   async function updateProfile(input: { name?: string; phoneNumber?: string; email?: string }) {
@@ -194,6 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         setDefaultRole,
         updateProfile,
+        updateVehicle,
         deleteAccount,
       }}
     >

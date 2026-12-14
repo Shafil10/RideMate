@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import app from "../src/app.js";
 import { prisma } from "../src/prisma.js";
 import { signToken } from "../src/middleware/auth.js";
+import { TEST_VEHICLE } from "./helpers.js";
 
 const TEST_EMAIL = `vitest-rides-${Date.now()}@nsu.edu.bd`;
 const createdRideIds: string[] = [];
@@ -12,7 +13,7 @@ let token: string;
 beforeAll(async () => {
   const passwordHash = await bcrypt.hash("testpass123", 10);
   const user = await prisma.user.create({
-    data: { name: "Rides Test User", email: TEST_EMAIL, passwordHash, university: "NSU" },
+    data: { name: "Rides Test User", email: TEST_EMAIL, passwordHash, university: "NSU", ...TEST_VEHICLE },
   });
   token = signToken({ sub: user.id, name: user.name, email: user.email, university: user.university });
 });

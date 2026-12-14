@@ -5,6 +5,7 @@ import { haversineKm, matchToRoute, estimateFairFare } from "../lib/geo.js";
 import { BookingError, DRIVER_SELECT, createBooking } from "../lib/booking.js";
 import { notify } from "../lib/push.js";
 import { assessTrust, type TrustAssessment } from "../ai/trustAdvisor.js";
+import { driverVehicleProblem } from "../lib/vehicle.js";
 
 const router = Router();
 
@@ -396,9 +397,14 @@ router.post("/", requireAuth, async (req, res) => {
     return res.status(400).json({ error: `Fare must be between 0 and ${MAX_FARE} BDT.` });
   }
 
+  // Driving your own car needs it registered, so passengers know what to look for.
+  const rideType = type === "shared-taxi" ? "shared-taxi" : "student-driver";
+  const problem = rideType === "student-driver" ? await driverVehicleProblem(req.user!.sub, seats) : null;
+  if (problem) return res.status(400).json(problem);
+
   const ride = await prisma.ride.create({
     data: {
-      type: type === "shared-taxi" ? "shared-taxi" : "student-driver",
+      type: rideType,
       origin,
       originLat: typeof originLat === "number" ? originLat : null,
       originLng: typeof originLng === "number" ? originLng : null,
